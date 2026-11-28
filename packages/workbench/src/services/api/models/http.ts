@@ -78,14 +78,35 @@ async function waitForChange(task: ModelTask, signal?: AbortSignal) {
     const { promise, resolve, reject } = Promise.withResolvers<ModelTask>();
     const watcher = { taskId: task.taskId, revision: task.revision, resolve, reject };
     watchers.add(watcher);
+    let settled = false;
+    const settle = (next: ModelTask) => {
+        if (settled) return;
+        settled = true;
+        resolve(next);
+    };
     const abort = () => {
         watchers.delete(watcher);
+        settled = true;
         reject(signal?.reason);
         polling?.abort();
     };
     signal?.addEventListener("abort", abort, { once: true });
     void pollChanges();
-    try { return await promise; } finally { signal?.removeEventListener("abort", abort); }
+    // 兜底轮询：控制台/服务重启会丢掉服务端的 observer 唤醒，长轮询可能永远等不到通知。
+    // 定期主动读一次任务快照，发现 revision 变化或终态就自行结束等待，避免画布一直转圈。
+    const timer = setInterval(async () => {
+        if (settled || signal?.aborted) return;
+        try {
+            const fresh = await readTaskResponse(`/api/models/task/${encodeURIComponent(task.taskId)}`, { signal });
+            if (fresh.revision !== task.revision || fresh.status !== "running") {
+                watchers.delete(watcher);
+                settle(fresh);
+            }
+        } catch {
+            // 读取失败不影响下一轮，也不判定任务失败（服务可能正在重启）。
+        }
+    }, 3000);
+    try { return await promise; } finally { clearInterval(timer); signal?.removeEventListener("abort", abort); }
 }
 
 const tasks: NonNullable<ModelAdapter["tasks"]> = {

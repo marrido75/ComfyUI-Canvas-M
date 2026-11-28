@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v1.0.0-m15 - 2026-11-28
+
++ [修复] 网关已显示生成完成、画布却一直转圈（手动刷新才显示）：控制台重启会丢掉服务端 `/api/models/task/changes` 长轮询挂起的 observer 唤醒，任务结果其实已写入并保存，但前端永远等不到通知。
++ [实现] `waitForChange()` 增加 3 秒定时兜底轮询：直接读取 `/api/models/task/{taskId}` 快照，发现 revision 变化或任务进入终态就主动结束等待并回填结果；通知正常到达时定时器立即清理，不增加额外请求。
++ [验证] 重建前端产物已包含兜底逻辑，画布服务加载新 bundle；网关 8190 长轮询接口与健康检查正常。
+
 ## v1.0.0-m14 - 2026-11-28
 
 + [清理] 删除本地使用 ComfyUI 画布完全用不到的上游文件（共 347 个条目）：Web/桌面/文档多端源码（`apps/desktop`、`apps/web`、`apps/docs`、`apps/proxy`）、AI 编码助手配置（`.agents`、`agent-plugins`、`AGENTS.md`）、未部署的上游插件（`plugins/` 下除 `comfyui-canvas` 外的 7 个）、云端部署配置与发布脚本（`Dockerfile`、`docker-compose*.yml`、`nginx.conf`、`render.yaml`、`vercel.json`、`.dockerignore`、`scripts/`）、README 品牌图片（`assets/`）。

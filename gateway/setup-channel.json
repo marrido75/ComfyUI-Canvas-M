@@ -1,0 +1,25 @@
+{
+  "channels": [
+    {
+      "id": "comfyui-local",
+      "name": "ComfyUI 本地网关",
+      "baseUrl": "http://127.0.0.1:8190",
+      "groups": [
+        {
+          "id": "comfyui-group",
+          "name": "本地 ComfyUI",
+          "apiKey": "local",
+          "models": [
+            { "name": "image-qwen21", "capability": "image", "scriptId": "comfyui-image" },
+            { "name": "image-moss", "capability": "image", "scriptId": "comfyui-image" },
+            { "name": "image-zimage", "capability": "image", "scriptId": "comfyui-image" },
+            { "name": "image-krea2", "capability": "image", "scriptId": "comfyui-image" },
+            { "name": "image-moss-krea2", "capability": "image", "scriptId": "comfyui-image" },
+            { "name": "video-minimax-h3", "capability": "video", "scriptId": "comfyui-video" }
+          ]
+        }
+      ]
+    }
+  ],
+  "clientId": "comfyui-setup"
+}

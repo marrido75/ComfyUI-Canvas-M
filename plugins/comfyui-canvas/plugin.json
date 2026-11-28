@@ -1,0 +1,5 @@
+{
+  "name": "ComfyUI 画布网关",
+  "description": "把本地 ComfyUI 网关（8190）接入无限画布：Qwen Image 2.1 / MOSS 加速 / Krea2 二采 / Z-Image 文生图、图生图、局部重绘、扩图、MiniMax H3 视频及 RelayVSR 2x 放大，并附工作流管理面板。",
+  "author": "marrido75"
+}

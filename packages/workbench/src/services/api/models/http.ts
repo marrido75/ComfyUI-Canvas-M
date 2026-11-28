@@ -33,6 +33,13 @@ type TaskWatcher = { taskId: string; revision: string; resolve: (task: ModelTask
 const watchers = new Set<TaskWatcher>();
 let polling: AbortController | undefined;
 
+const RETRYABLE_TASK_CODES = new Set(["MODEL_UNAVAILABLE", "MODEL_NETWORK", "MODEL_TIMEOUT", "MODEL_BAD_GATEWAY", "MODEL_BUSY"]);
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function isRetryableTaskError(error: unknown) {
+    return error instanceof ModelExecutionError && RETRYABLE_TASK_CODES.has(error.code);
+}
+
 // 所有生成共用一个长轮询，批量任务不会占满页面查询、素材与 MCP 需要的连接。
 async function pollChanges() {
     if (polling) {
@@ -53,10 +60,15 @@ async function pollChanges() {
             }
         } catch (error) {
             if (!controller.signal.aborted) {
-                for (const item of batch) if (watchers.delete(item)) item.reject(error);
+                if (isRetryableTaskError(error)) {
+                    // 服务重启/网络闪断不代表任务失败：保留观察，稍后重新查询，避免生成好了却一直转圈。
+                    await sleep(1500);
+                } else {
+                    for (const item of batch) if (watchers.delete(item)) item.reject(error);
+                }
             }
         } finally {
-            polling = undefined;
+            if (polling === controller) polling = undefined;
         }
     }
 }
@@ -81,12 +93,23 @@ const tasks: NonNullable<ModelAdapter["tasks"]> = {
         return readTaskResponse(`/api/models/task/${encodeURIComponent(taskId)}`, { signal });
     },
     async wait(taskId, { signal, onText, resume, target, onTerminalFailure } = {}) {
-        let snapshot = await tasks.read(taskId, signal);
+        const read = async () => {
+            for (;;) {
+                try { return await tasks.read(taskId, signal); }
+                catch (error) {
+                    signal?.throwIfAborted();
+                    if (!isRetryableTaskError(error)) throw error;
+                    // 画布服务可能正在重启，继续等待同一个任务，不要直接判失败。
+                    await sleep(1500);
+                }
+            }
+        };
+        let snapshot = await read();
         assertModelTaskTarget(snapshot, taskId, target);
         if (resume && snapshot.status === "paused") {
             signal?.throwIfAborted();
             await taskRequest(`/api/models/task/${encodeURIComponent(taskId)}/resume`, { method: "POST", signal });
-            snapshot = await tasks.read(taskId, signal);
+            snapshot = await read();
         }
         let previousText: string | undefined;
         for (;;) {

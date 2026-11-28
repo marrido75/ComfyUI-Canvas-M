@@ -225,6 +225,7 @@ function ImageSlotStatus({ image }: { image?: ImageSlot }) {
         <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center" style={{ background: theme.node.fill, color: failed ? theme.node.text : theme.node.activeStroke }}>
             {failed ? <span className="text-xs leading-5">{image.errorDetails || "生成失败"}</span> : <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />}
             {!failed ? <span className="text-[10px] tracking-[0.2em]">生成中</span> : null}
+            {!failed ? <GenerationProgress kind="image" color={theme.node.activeStroke} track={theme.node.stroke} textColor={theme.node.text} /> : null}
         </div>
     );
 }

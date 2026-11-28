@@ -250,64 +250,89 @@ async function restoreCustomConfig(quiet = false) {
     // 先检查脚本是否还在，避免每次都写（浏览器已正确注册时不动它）
     const current = await fetch(`http://127.0.0.1:${CANVAS_PORT}/api/storage/scripts/state`).then((r) => r.json()).catch(() => null);
     const currentScripts = current?.value?.state?.pluginScripts ?? [];
-    if (currentScripts.some((s) => s.id === "comfyui-video")) {
-      if (!quiet) write(`${C.dim}  ↳ 网关调用脚本与渠道配置已就绪${C.reset}\n`);
-      return;
-    }
-    const srcFile = path.join(ROOT, "plugins", "comfyui-canvas", "src", "call-scripts.ts");
-    const source = fs.readFileSync(srcFile, "utf8");
-    const extract = (name) => {
-      const marker = `const ${name} = String.raw\``;
-      const start = source.indexOf(marker);
-      if (start < 0) throw new Error(`未找到脚本 ${name}`);
-      const bodyStart = start + marker.length;
-      const end = source.indexOf("`;", bodyStart);
-      if (end < 0) throw new Error(`脚本 ${name} 未闭合`);
-      return source.slice(bodyStart, end);
-    };
-    const scripts = [
-      {
-        id: "comfyui-image",
-        name: "ComfyUI 网关生图",
-        description: "走本地网关（8190）：Qwen Image 2.1 / MOSS 加速 / Krea2 二采 / Z-Image。",
-        capability: "image",
-        source: extract("imageSource"),
-      },
-      {
-        id: "comfyui-video",
-        name: "ComfyUI 网关视频",
-        description: "走本地网关（8190）：MiniMax H3 视频生成，无参考图时为文生图模式。",
-        capability: "video",
-        source: extract("videoSource"),
-      },
-    ];
-    const scriptRes = await fetch(`http://127.0.0.1:${CANVAS_PORT}/api/storage/scripts/state`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        value: { state: { scripts: [], removedBuiltinIds: [], pluginScripts: scripts }, version: 1 },
-        clientId: "console-restore",
-      }),
-    });
+    const scriptsMissing = !currentScripts.some((s) => s.id === "comfyui-image") || !currentScripts.some((s) => s.id === "comfyui-video");
+
+    // 浏览器会把模型的调用方式重置成内置脚本（如 video-minimax-h3 -> openai-video），
+    // 导致设置页里每次都要重新选。这里逐个比对 setup-channel.json 的预期绑定。
     const channelFile = path.join(ROOT, "gateway", "setup-channel.json");
     const channelBody = fs.readFileSync(channelFile, "utf8");
-    const channelRes = await fetch(`http://127.0.0.1:${CANVAS_PORT}/api/channels`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: channelBody,
-    });
-    if (scriptRes.ok && channelRes.ok) {
-      write(`${C.dim}  ↳ 已恢复网关调用脚本与渠道配置${C.reset}\n`);
-    } else if (!quiet) {
-      write(`${C.warn}  ↳ 配置恢复未完全成功 (脚本 ${scriptRes.status} / 渠道 ${channelRes.status})${C.reset}\n`);
+    const desiredChannels = JSON.parse(channelBody).channels ?? [];
+    const live = await fetch(`http://127.0.0.1:${CANVAS_PORT}/api/channels`).then((r) => r.json()).catch(() => null);
+    const liveChannels = live?.channels ?? [];
+    let bindingDrift = false;
+    for (const channel of desiredChannels) {
+      const liveChannel = liveChannels.find((item) => item.id === channel.id);
+      for (const group of channel.groups ?? []) {
+        const liveGroup = liveChannel?.groups?.find((item) => item.id === group.id);
+        for (const model of group.models ?? []) {
+          const liveModel = liveGroup?.models?.find((item) => item.name === model.name);
+          if (model.scriptId && liveModel?.scriptId !== model.scriptId) bindingDrift = true;
+        }
+      }
     }
+
+    if (!scriptsMissing && !bindingDrift) {
+      if (!quiet) write(`${C.dim}  ↳ 网关调用脚本与模型调用方式已就绪${C.reset}\n`);
+      return;
+    }
+
+    const changed = [];
+    if (scriptsMissing) {
+      const srcFile = path.join(ROOT, "plugins", "comfyui-canvas", "src", "call-scripts.ts");
+      const source = fs.readFileSync(srcFile, "utf8");
+      const extract = (name) => {
+        const marker = `const ${name} = String.raw\``;
+        const start = source.indexOf(marker);
+        if (start < 0) throw new Error(`未找到脚本 ${name}`);
+        const bodyStart = start + marker.length;
+        const end = source.indexOf("`;", bodyStart);
+        if (end < 0) throw new Error(`脚本 ${name} 未闭合`);
+        return source.slice(bodyStart, end);
+      };
+      const scripts = [
+        {
+          id: "comfyui-image",
+          name: "ComfyUI 网关生图",
+          description: "走本地网关（8190）：Qwen Image 2.1 / MOSS 加速 / Krea2 二采 / Z-Image。",
+          capability: "image",
+          source: extract("imageSource"),
+        },
+        {
+          id: "comfyui-video",
+          name: "ComfyUI 网关视频",
+          description: "走本地网关（8190）：MiniMax H3 视频生成，无参考图时为文生图模式。",
+          capability: "video",
+          source: extract("videoSource"),
+        },
+      ];
+      const scriptRes = await fetch(`http://127.0.0.1:${CANVAS_PORT}/api/storage/scripts/state`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          value: { state: { scripts: [], removedBuiltinIds: [], pluginScripts: scripts }, version: 1 },
+          clientId: "console-restore",
+        }),
+      });
+      if (!scriptRes.ok) throw new Error(`脚本恢复失败 HTTP ${scriptRes.status}`);
+      changed.push("调用脚本");
+    }
+    if (bindingDrift) {
+      const channelRes = await fetch(`http://127.0.0.1:${CANVAS_PORT}/api/channels`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: channelBody,
+      });
+      if (!channelRes.ok) throw new Error(`渠道恢复失败 HTTP ${channelRes.status}`);
+      changed.push("模型调用方式");
+    }
+    write(`${C.dim}  ↳ 已恢复${changed.join("与")}${C.reset}\n`);
   } catch (err) {
     if (!quiet) write(`${C.warn}  ↳ 配置恢复跳过: ${err.message}${C.reset}\n`);
   }
 }
 
-// 浏览器标签页加载时可能再次把脚本配置清空，后台定时守护自动纠正。
-const CONFIG_GUARD_MS = 15000;
+// 浏览器标签页加载/插件初始化会清空脚本配置或把模型调用方式重置为内置脚本，后台定时守护自动纠正。
+const CONFIG_GUARD_MS = 5000;
 let configGuardTimer = null;
 function startConfigGuard() {
   if (configGuardTimer) return;

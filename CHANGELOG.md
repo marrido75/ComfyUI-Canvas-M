@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v1.0.0-m10 - 2026-11-28
+
++ [修复] 已生成过的图片节点再次点击生成/重试时报 `ComfyUI /prompt 返回 400: prompt_outputs_failed_validation`：图生图工作流 `qwen-edit.json` 的 LoRA 写成了旧子目录 `Qwen-功能2.1\Qwen2.1 一致性无偏移_GH_V1.0.safetensors`，而本地 ComfyUI 的 LoRA 列表里该文件在根目录。改为 ComfyUI 实际识别的相对路径。
++ [修复] 网关 `removeLoraIfMissing()` 原来只按文件名查找，找到后保留工作流里的旧路径；现在会校正为 ComfyUI 当前识别的相对路径（兼容子目录迁移），找不到文件才跳过 LoRA 节点。
++ [验证] ComfyUI `/object_info/LoraLoaderModelOnly` 确认可用路径为 `Qwen2.1 一致性无偏移_GH_V1.0.safetensors`；网关 `/v1/images/edits` 端到端实测返回 1 张图，报错消失。8188/8190/17371 三服务健康。
+
 ## v1.0.0-m9 - 2026-11-28
 
 + [修复] 画布节点的「随机种子 / 固定种子」按钮点了不切换：节点设置是写到节点元数据上的，但读取节点配置和生成配置时没有把 `seedMode` / `seed` 读回来，导致界面一直显示旧值、生成也不使用新选的种子。现在节点元数据 schema、节点配置、生成配置与重新生成链路都会读写这两个字段，切换后立即生效。

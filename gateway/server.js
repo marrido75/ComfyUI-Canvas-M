@@ -889,27 +889,35 @@ function handleVideoContent(req, res, taskId) {
   fs.createReadStream(task.file).pipe(res);
 }
 
-/** 若工作流引用的 LoRA 文件不存在，则移除 LoraLoaderModelOnly 节点，让 model 直连下游 */
+/** 校正 LoRA 相对路径；确实找不到文件时移除 LoraLoader 节点，让 model 直连下游 */
 function removeLoraIfMissing(wf) {
-  const loraId = findNode(wf, "LoraLoaderModelOnly");
-  if (!loraId) return;
-  const loraNode = wf[loraId];
-  const loraName = loraNode.inputs?.lora_name || "";
-  // 检查 ComfyUI 的 loras 目录（含子目录）
   const lorasDir = process.env.LORAS_DIR || "D:/ComfyUI-Easy/ComfyUI_windows_portable/ComfyUI/models/loras";
-  const exists = findFileRecursive(lorasDir, path.basename(loraName));
-  if (exists) return; // 有 LoRA，保留
-  console.log(`  LoRA 缺失 (${path.basename(loraName)})，跳过该节点`);
-  const modelInput = loraNode.inputs.model; // 如 ["460", 0]
-  // 找谁把输出连到了这个 LoRA 节点，把那里改成直连下游
-  for (const [k, v] of Object.entries(wf)) {
-    for (const [key, val] of Object.entries(v.inputs || {})) {
-      if (Array.isArray(val) && val[0] === loraId) {
-        v.inputs[key] = modelInput;
+  const loraIds = Object.keys(wf).filter((k) => ["LoraLoaderModelOnly", "LoraLoader"].includes(wf[k].class_type));
+  for (const loraId of loraIds) {
+    const loraNode = wf[loraId];
+    const loraName = String(loraNode.inputs?.lora_name || "").replace(/\\/g, "/");
+    if (!loraName) continue;
+    const fileName = loraName.split("/").pop();
+    const found = findFileRecursive(lorasDir, fileName);
+    if (found) {
+      // 工作流里写了旧子目录，但文件实际在别处：改成 ComfyUI 当前识别的相对路径
+      const rel = path.relative(lorasDir, found).split(path.sep).join("/");
+      if (rel !== loraName) {
+        console.log(`  LoRA 路径校正: ${loraName} -> ${rel}`);
+        loraNode.inputs.lora_name = rel;
+      }
+      continue;
+    }
+    console.log(`  LoRA 缺失 (${fileName})，跳过该节点`);
+    const modelInput = loraNode.inputs.model; // 如 ["460", 0]
+    // 把连接到这个 LoRA 节点的下游改为直连它的上游
+    for (const v of Object.values(wf)) {
+      for (const [key, val] of Object.entries(v.inputs || {})) {
+        if (Array.isArray(val) && val[0] === loraId) v.inputs[key] = modelInput;
       }
     }
+    delete wf[loraId];
   }
-  delete wf[loraId];
 }
 function findFileRecursive(dir, name) {
   try {

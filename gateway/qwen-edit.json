@@ -145,7 +145,7 @@
         "460",
         0
       ],
-      "lora_name": "Qwen-功能2.1\\Qwen2.1 一致性无偏移_GH_V1.0.safetensors",
+      "lora_name": "Qwen2.1 一致性无偏移_GH_V1.0.safetensors",
       "strength_model": 0.48
     }
   },

@@ -60,7 +60,7 @@ function draftValues(kind: GenerationKind | null, input: unknown, config: AiConf
         if (typeof raw.seconds === "number" && Number.isFinite(raw.seconds)) values.videoSeconds = clampVideoSeconds(String(raw.seconds));
         if (typeof raw.generateAudio === "boolean") values.videoGenerateAudio = String(raw.generateAudio);
         if (typeof raw.watermark === "boolean") values.videoWatermark = String(raw.watermark);
-        if (raw.mode === "frames" || raw.mode === "reference") values.videoMode = raw.mode;
+        if (raw.mode === "t2v" || raw.mode === "frames" || raw.mode === "reference") values.videoMode = raw.mode;
     } else {
         if (typeof raw.voice === "string" && raw.voice) values.audioVoice = raw.voice;
         if (typeof raw.format === "string" && raw.format) values.audioFormat = raw.format;
@@ -144,7 +144,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
                         <PopoverContent align="start" side="top" collisionPadding={12} onOpenAutoFocus={(event) => event.preventDefault()}
                             className="thin-scrollbar max-h-[min(560px,var(--radix-popover-content-available-height,70dvh))] w-[min(520px,calc(100vw-24px))] overflow-y-auto overscroll-contain p-4">
                             {kind === "image" ? <ImageSettingsPanel config={panelConfig} onConfigChange={update} theme={theme} showTitle={false} className="w-full space-y-4" />
-                                : kind === "video" ? <VideoSettingsPanel config={panelConfig} onConfigChange={update} theme={theme} showTitle={false} className="w-full space-y-4" />
+                                : kind === "video" ? <VideoSettingsPanel config={panelConfig} onConfigChange={update} theme={theme} showTitle={false} referenceCount={item.references?.length || 0} className="w-full space-y-4" />
                                     : <AudioSettingsPanel config={panelConfig} onConfigChange={update} theme={theme} showTitle={false} className="w-full space-y-4" />}
                         </PopoverContent>
                     </Popover>

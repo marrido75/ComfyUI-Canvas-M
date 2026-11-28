@@ -102,7 +102,9 @@ export async function resolveGeneratedVideo(result: VideoGenerationResult, signa
     throw new Error("视频接口没有返回可播放的视频");
 }
 
-function resolveVideoMode(mode: string | undefined, imageCount: number): "frames" | "reference" {
+function resolveVideoMode(mode: string | undefined, imageCount: number): "t2v" | "frames" | "reference" {
+    // 没有参考图时一律走文生图（文生视频），与界面上的「文生图模式」保持一致。
+    if (imageCount === 0 || mode === "t2v") return "t2v";
     if (mode === "reference" || imageCount > 2) return "reference";
     return "frames";
 }

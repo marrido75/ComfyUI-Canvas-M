@@ -276,7 +276,7 @@ async function restoreCustomConfig(quiet = false) {
       {
         id: "comfyui-video",
         name: "ComfyUI 网关视频",
-        description: "走本地网关（8190）：MiniMax H3 文生视频。",
+        description: "走本地网关（8190）：MiniMax H3 视频生成，无参考图时为文生图模式。",
         capability: "video",
         source: extract("videoSource"),
       },

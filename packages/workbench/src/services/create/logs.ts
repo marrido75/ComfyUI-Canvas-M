@@ -137,7 +137,7 @@ export function buildVideoLog(prompt: string, model: string, config: AiConfig, r
         model: config.model, videoModel: config.videoModel, size: config.size,
         vquality: config.vquality, videoSeconds: config.videoSeconds,
         videoGenerateAudio: config.videoGenerateAudio, videoWatermark: config.videoWatermark,
-        videoMode: config.videoMode === "reference" ? "reference" : "frames",
+        videoMode: config.videoMode === "reference" ? "reference" : config.videoMode === "frames" ? "frames" : "t2v",
     };
     return {
         kind: "video", id: crypto.randomUUID(), generationId: crypto.randomUUID(), sessionId,

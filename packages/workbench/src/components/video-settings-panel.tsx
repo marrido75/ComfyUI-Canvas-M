@@ -9,6 +9,7 @@ import { ArrowLeftRight } from "lucide-react";
 import { type AiConfig } from "@workbench/stores/use-config-store";
 
 const videoModeOptions = [
+    { value: "t2v", label: "文生图模式" },
     { value: "frames", label: "首尾帧模式" },
     { value: "reference", label: "全能参考模式" },
 ];
@@ -27,12 +28,15 @@ type VideoSettingsPanelProps = {
     onConfigChange: (key: "vquality" | "videoSize" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoMode", value: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
+    referenceCount?: number;
     className?: string;
 };
 
-export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: VideoSettingsPanelProps) {
+export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = true, referenceCount, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: VideoSettingsPanelProps) {
     const seconds = Number(clampVideoSeconds(config.videoSeconds || "6"));
-    const videoMode = normalizeVideoModeValue(config.videoMode);
+    // 无参考图时只能是文生图模式，和后端 resolveVideoMode 的判定保持一致。
+    const noReference = referenceCount === 0;
+    const videoMode = noReference ? "t2v" : normalizeVideoModeValue(config.videoMode);
     const resolution = parseVideoResolution(config.vquality);
     const selectedRatio = inferVideoRatio(config.videoSize || "auto");
     const dimensions = readVideoDimensions(config.videoSize || "auto", resolution, selectedRatio);
@@ -95,13 +99,14 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
                 </div>
             </SettingGroup>
             <SettingGroup title="模式" color={theme.node.muted}>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-3 gap-2">
                     {videoModeOptions.map((item) => (
-                        <OptionPill key={item.value} selected={videoMode === item.value} theme={theme} onClick={() => onConfigChange("videoMode", item.value)}>
+                        <OptionPill key={item.value} selected={videoMode === item.value} disabled={noReference && item.value !== "t2v"} theme={theme} onClick={() => onConfigChange("videoMode", item.value)}>
                             {item.label}
                         </OptionPill>
                     ))}
                 </div>
+                {noReference ? <div className="text-xs" style={{ color: theme.node.muted }}>未添加参考图片，将按文生图模式生成。</div> : null}
             </SettingGroup>
         </div>
     );
@@ -122,11 +127,11 @@ export function videoSecondsLabel(value: string) {
 }
 
 export function videoModeLabel(value: string) {
-    return ({ "frames": "首尾帧模式", "reference": "全能参考模式" } as Record<string, string>)[normalizeVideoModeValue(value)];
+    return ({ "t2v": "文生图模式", "frames": "首尾帧模式", "reference": "全能参考模式" } as Record<string, string>)[normalizeVideoModeValue(value)];
 }
 
 export function normalizeVideoModeValue(value: string | undefined) {
-    return value === "reference" ? "reference" : "frames";
+    return value === "reference" ? "reference" : value === "frames" ? "frames" : "t2v";
 }
 
 export function normalizeVideoSizeValue(value: string, resolution = "720") {

@@ -6,7 +6,7 @@ import { callScripts } from "@infinite-canvas/plugin-sdk/builtin";
  * 网关（默认 http://127.0.0.1:8190）对外提供 OpenAI 兼容接口：
  *   POST /v1/images/generations  { model, prompt, n, size }
  *   POST /v1/images/edits        multipart image[] + { model, prompt, n, size }
- *   POST /v1/videos              { model, prompt, seconds, size }
+ *   POST /v1/videos              { model, prompt, seconds, size, mode }
  *   GET  /v1/videos/{id}         -> { id, status, video_url }
  *   GET  /v1/videos/{id}/content -> MP4
  *
@@ -88,6 +88,7 @@ form.set("model", model);
 form.set("prompt", prompt);
 form.set("seconds", String(options.seconds || 3));
 form.set("size", options.size || "864x480");
+form.set("mode", options.mode || "t2v");
 for (const image of images) {
     form.append("image[]", await utils.toBlob(image), "ref.png");
 }
@@ -111,7 +112,7 @@ export const comfyImageScript = {
 
 export const comfyVideoScript = {
     name: "ComfyUI 网关视频",
-    description: "走本地网关（8190）：MiniMax H3 文生视频，含进度查询与下载。",
+    description: "走本地网关（8190）：MiniMax H3 视频生成，无参考图时为文生图模式，含进度查询与下载。",
     capability: "video" as const,
     source: videoSource,
 };

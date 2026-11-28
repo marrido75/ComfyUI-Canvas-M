@@ -75,7 +75,7 @@ export const defaultConfig: AiConfig = {
     vquality: "720",
     videoGenerateAudio: "true",
     videoWatermark: "false",
-    videoMode: "frames",
+    videoMode: "t2v",
     systemPrompt: "",
     reasoningEffort: "auto",
     models: [],

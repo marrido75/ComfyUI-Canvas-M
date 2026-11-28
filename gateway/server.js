@@ -707,11 +707,14 @@ async function handleVideoSubmit(req, res) {
   try {
     const raw = await readBody(req, 100 * 1024 * 1024);
     let body = {};
+    let videoFiles = [];
     const ct = req.headers["content-type"] || "";
     if (ct.includes("multipart/form-data")) {
       const boundary = /boundary=(?:"([^"]+)"|([^;]+))/.exec(ct);
       if (!boundary) return json(res, 400, { error: { message: "缺少 multipart boundary" } });
-      body = parseMultipart(raw, boundary[1] || boundary[2]).fields || {};
+      const parts = parseMultipart(raw, boundary[1] || boundary[2]);
+      body = parts.fields || {};
+      videoFiles = parts.files?.["image[]"] || parts.files?.image || parts.files?.images || [];
     } else {
       body = JSON.parse(raw.toString("utf8") || "{}");
     }
@@ -721,8 +724,12 @@ async function handleVideoSubmit(req, res) {
     const model = String(body.model || VIDEO_MODEL_ID);
     const seconds = body.seconds || body.duration || 3;
     const size = body.size || body.resolution || "864x480";
+    // 无参考图一律文生图（文生视频）；带图时保留画布选择的模式用于记录。
+    const mode = ["t2v", "frames", "reference"].includes(String(body.mode)) ? String(body.mode) : (videoFiles.length ? "frames" : "t2v");
+    if (videoFiles.length && mode === "t2v") console.log(`  收到 ${videoFiles.length} 张参考图，但模式为文生图，将忽略参考图`);
+    if (videoFiles.length && mode !== "t2v") console.log(`  提示：${mode === "reference" ? "全能参考" : "首尾帧"}模式尚未在本地网关启用，本次按文生视频生成`);
     const { width, height, length } = h3Geometry(size, seconds);
-    console.log(`文生视频 model=${model} prompt="${prompt.slice(0, 60)}" ${width}x${height} ${length}帧`);
+    console.log(`视频生成 mode=${mode} model=${model} prompt="${prompt.slice(0, 60)}" ${width}x${height} ${length}帧`);
 
     // 载入 H3 工作流，动态填充参数
     const wf = JSON.parse(fs.readFileSync(VIDEO_WORKFLOW, "utf8"));
@@ -741,7 +748,7 @@ async function handleVideoSubmit(req, res) {
       created: Math.floor(Date.now() / 1000),
       file: null,
       error: null,
-      meta: { prompt: prompt.slice(0, 120), width, height, length, model },
+      meta: { prompt: prompt.slice(0, 120), width, height, length, model, mode },
     });
     // 后台跑，不阻塞提交响应
     processVideoTask(taskId, wf);

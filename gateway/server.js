@@ -624,7 +624,14 @@ async function handleGeneration(req, res, isEdit) {
           imagesInput[`image_${idx + 1}`] = [loadId, 0];
         });
         wf[encId].inputs.images = imagesInput;
-        if (latentId) delete wf[latentId];
+        // 关键修复：TextEncodeQwenImage21 的 latent 输出永远跟随第一张参考图的
+        // 尺寸/比例（resolution=0 按原图、resolution>0 也保持参考图宽高比），
+        // 导致图生图/重试时用户选的 9:16 被方图参考图覆盖成 1:1。
+        // 解决：参考图原样作为视觉条件（不裁剪不变形，保证编辑理解），
+        // 采样 latent 显式改接 EmptyLatentImage（用户所选 width×height），
+        // 输出比例严格按设置面板设定，与有无参考图、是否重试无关。
+        const samplerId = findNode(wf, "SamplerCustomAdvanced");
+        if (latentId && samplerId) wf[samplerId].inputs.latent_image = [latentId, 0];
       }
       if (isEdit) removeLoraIfMissing(wf);
       const imgs = await runWorkflow(wf, body.taskId);

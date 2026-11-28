@@ -3,8 +3,9 @@
 ## v1.0.0-m2 - 2026-11-28
 
 + [修复] `start-all.bat` 双击闪退：原脚本为 LF 换行，Windows cmd 解析多行括号块错乱；改为 CRLF（UTF-8 无 BOM）。
-+ [修复] 视频生成报 `Not found`、模型掉回内置脚本、工作流页面消失：浏览器加载画布时会把 `scripts/state` 与 `channels` 覆盖为默认值，清空插件的 `comfyui-image`/`comfyui-video` 调用脚本。现 `console.js` 每次启动后自动把网关脚本与渠道配置幂等写回画布服务，不再依赖浏览器状态。
-+ [验证] 网关视频提交→查询链路正常（H3 任务进入 ComfyUI 队列、进度推进）。
++ [修复] 视频生成报 `Not found`、模型掉回内置脚本、工作流页面消失：浏览器加载画布时会把 `scripts/state` 与 `channels` 覆盖为默认值，清空插件的 `comfyui-image`/`comfyui-video` 调用脚本。现 `console.js` 每次启动后自动把网关脚本与渠道配置幂等写回画布服务，并加 15 秒定时守护，配置被浏览器覆盖后自动恢复。
++ [修复] `start-all.bat` 闪退的同时确保 CRLF 换行；`video-outputs/` 加入 `.gitignore`。
++ [验证] 网关视频提交→查询链路正常（H3 任务进入 ComfyUI 队列直至完成 100%）；定时守护实测：清空脚本配置后 15 秒内自动恢复。
 
 ## v1.0.0-m1 - 2026-11-28
 

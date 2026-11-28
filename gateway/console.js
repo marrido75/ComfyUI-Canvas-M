@@ -245,8 +245,15 @@ function openBrowser() {
 // 每次启动把 ComfyUI 网关的调用脚本与渠道配置写回画布服务。
 // 浏览器加载/插件状态变化可能把 scripts/state 与 channels 覆盖为默认值，
 // 导致视频报 Not found、模型掉回内置脚本，这里做幂等恢复。
-async function restoreCustomConfig() {
+async function restoreCustomConfig(quiet = false) {
   try {
+    // 先检查脚本是否还在，避免每次都写（浏览器已正确注册时不动它）
+    const current = await fetch(`http://127.0.0.1:${CANVAS_PORT}/api/storage/scripts/state`).then((r) => r.json()).catch(() => null);
+    const currentScripts = current?.value?.state?.pluginScripts ?? [];
+    if (currentScripts.some((s) => s.id === "comfyui-video")) {
+      if (!quiet) write(`${C.dim}  ↳ 网关调用脚本与渠道配置已就绪${C.reset}\n`);
+      return;
+    }
     const srcFile = path.join(ROOT, "plugins", "comfyui-canvas", "src", "call-scripts.ts");
     const source = fs.readFileSync(srcFile, "utf8");
     const extract = (name) => {
@@ -291,12 +298,24 @@ async function restoreCustomConfig() {
     });
     if (scriptRes.ok && channelRes.ok) {
       write(`${C.dim}  ↳ 已恢复网关调用脚本与渠道配置${C.reset}\n`);
-    } else {
+    } else if (!quiet) {
       write(`${C.warn}  ↳ 配置恢复未完全成功 (脚本 ${scriptRes.status} / 渠道 ${channelRes.status})${C.reset}\n`);
     }
   } catch (err) {
-    write(`${C.warn}  ↳ 配置恢复跳过: ${err.message}${C.reset}\n`);
+    if (!quiet) write(`${C.warn}  ↳ 配置恢复跳过: ${err.message}${C.reset}\n`);
   }
+}
+
+// 浏览器标签页加载时可能再次把脚本配置清空，后台定时守护自动纠正。
+const CONFIG_GUARD_MS = 15000;
+let configGuardTimer = null;
+function startConfigGuard() {
+  if (configGuardTimer) return;
+  configGuardTimer = setInterval(() => {
+    if (shuttingDown) return;
+    void restoreCustomConfig(true);
+  }, CONFIG_GUARD_MS);
+  configGuardTimer.unref?.();
 }
 
 async function startService(id) {
@@ -490,6 +509,7 @@ write(`\n  ${C.dim}画布地址${C.reset} ${C.ok}http://127.0.0.1:${CANVAS_PORT}
 
 // 恢复网关脚本与渠道配置（浏览器/插件状态可能把配置覆盖掉）
 await restoreCustomConfig();
+startConfigGuard();
 
 // 启动后自动打开画布（只开 3000，不碰 8188）
 if (!NO_BROWSER) {

@@ -157,10 +157,42 @@ function loadWorkflow(file) {
 function findNode(wf, classType) {
   return Object.keys(wf).find((k) => wf[k].class_type === classType);
 }
+// 画布「自动」画质档会把尺寸存成 "9:16" 这样的比例字符串，
+// 旧版 parseSize 只认像素格式，解析失败回退 1024x1024，导致重新生成时竖图变方图。
+// 这里与前端 media-size.ts 的 1k 预设保持一致，把比例换算成 ComfyUI 可用像素。
+const IMAGE_RATIO_PRESETS = {
+  "1:1": [1024, 1024],
+  "2:1": [1536, 768],
+  "2:3": [1024, 1536],
+  "3:2": [1536, 1024],
+  "4:3": [1024, 768],
+  "3:4": [768, 1024],
+  "16:9": [1536, 864],
+  "9:16": [864, 1536],
+  "21:9": [2016, 864],
+  "9:21": [864, 2016],
+};
 function parseSize(size) {
-  const m = /^(\d+)\s*[x×*]\s*(\d+)$/.exec(String(size || ""));
-  if (!m) return { width: 1024, height: 1024 };
-  return { width: Math.max(64, +m[1]), height: Math.max(64, +m[2]) };
+  const raw = String(size || "").trim().toLowerCase().replace(/\s+/g, "");
+  const px = /^(\d+)[x×*](\d+)$/.exec(raw);
+  if (px) return { width: Math.max(64, +px[1]), height: Math.max(64, +px[2]) };
+  // 比例字符串：优先用画布 1k 预设，保证与界面显示一致
+  if (IMAGE_RATIO_PRESETS[raw]) {
+    const [width, height] = IMAGE_RATIO_PRESETS[raw];
+    return { width, height };
+  }
+  const ratio = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(raw);
+  if (ratio) {
+    const rw = +ratio[1], rh = +ratio[2];
+    if (rw > 0 && rh > 0) {
+      const align = (v) => Math.max(64, Math.round(v / 32) * 32);
+      const longSide = 1536;
+      return rw >= rh
+        ? { width: longSide, height: align(longSide * rh / rw) }
+        : { width: align(longSide * rw / rh), height: longSide };
+    }
+  }
+  return { width: 1024, height: 1024 };
 }
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 

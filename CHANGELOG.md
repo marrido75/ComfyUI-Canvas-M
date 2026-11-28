@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v1.0.0-m11 - 2026-11-28
+
++ [新增] 画布左上角（画布名称与保存状态右侧）增加资源监控按钮，实时显示 `GPU xx% · RAM xx%`，点击展开详情：显存/内存已用与总量、进度条、待处理任务数，以及「一键清理显存 / 卸载模型」按钮。
++ [实现] 复用网关现有 `/system/stats` 与 `/system/free` 接口：每 5 秒刷新状态，清理会卸载 ComfyUI 模型、释放显存并清空卡住的队列，完成后立即回写最新占用。
++ [验证] `pnpm build:cli` 成功，新前端 bundle 已部署；网关 `/system/stats` 返回 RAM/VRAM 数据；重启三服务后 8188/8190/17371 均健康，控制台可见清理请求日志。
+
 ## v1.0.0-m10 - 2026-11-28
 
 + [修复] 已生成过的图片节点再次点击生成/重试时报 `ComfyUI /prompt 返回 400: prompt_outputs_failed_validation`：图生图工作流 `qwen-edit.json` 的 LoRA 写成了旧子目录 `Qwen-功能2.1\Qwen2.1 一致性无偏移_GH_V1.0.safetensors`，而本地 ComfyUI 的 LoRA 列表里该文件在根目录。改为 ComfyUI 实际识别的相对路径。

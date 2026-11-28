@@ -12,6 +12,7 @@
  *   GET  /v1/videos/{id}/content       下载生成的 MP4
  *   GET  /system/stats                 系统内存/显存占用（画布顶栏）
  *   POST /system/free                  卸载模型、释放显存（画布顶栏一键清理）
+ *   POST /system/cancel                取消画布任务对应的 ComfyUI 作业（真正中断生成）
  *   GET  /version                      返回本地 VERSION（画布版本更新弹窗）
  *   GET  /changelog                    返回本地 CHANGELOG.md（画布版本更新弹窗）
  *
@@ -74,6 +75,9 @@ const WORKFLOWS_USER_DIR = path.join(COMFY_DIR, "user", "default", "workflows");
 try { fs.mkdirSync(VIDEO_OUT_DIR, { recursive: true }); } catch {}
 // 视频任务表：id -> { status, created, file, error, meta }
 const videoTasks = new Map();
+// 画布任务取消：画布 taskId -> ComfyUI prompt_id 列表 / 轮询 AbortController 集合
+const taskPromptIds = new Map();
+const taskAborts = new Map();
 // 网关重启后恢复已落盘的 MP4，避免画布查询原任务时报「任务不存在」。
 try {
   for (const name of fs.readdirSync(VIDEO_OUT_DIR)) {
@@ -119,7 +123,9 @@ function readBody(req, limit = 100 * 1024 * 1024) {
 }
 async function comfyFetch(api, options = {}) {
   const url = COMFY + api;
-  const r = await fetch(url, { ...options, signal: AbortSignal.timeout(600000) });
+  const timeout = AbortSignal.timeout(600000);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  const r = await fetch(url, { ...options, signal });
   if (!r.ok) {
     const t = await r.text().catch(() => "");
     throw new Error(`ComfyUI ${api} 返回 ${r.status}: ${t.slice(0, 400)}`);
@@ -339,68 +345,97 @@ async function uploadVideoFile(buf, filename = "upscale_input.mp4") {
 }
 
 /** 提交工作流到 ComfyUI，轮询取图，返回 base64 数组 */
-async function runWorkflow(wf) {
-  const body = JSON.stringify({ prompt: wf, client_id: GATEWAY_CLIENT_ID });
-  const pr = await comfyFetch("/prompt", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body,
-  });
-  const result = await pr.json();
-  if (result.error) throw new Error("ComfyUI 拒绝任务: " + JSON.stringify(result.error).slice(0, 500));
-  const promptId = result.prompt_id;
-  if (!promptId) throw new Error("ComfyUI 未返回 prompt_id: " + JSON.stringify(result).slice(0, 500));
-  console.log(`  [${promptId}] 任务已提交`);
-  // 注册进度追踪
-  progressTasks.set(promptId, { status: "queued", step: 0, total: 0, percentage: 0, kind: "image", startedAt: Date.now(), updatedAt: Date.now() });
-  latestProgressId = promptId;
-
-  // 轮询 history，等结果
-  const deadline = Date.now() + 600000;
-  let outputs = null;
-  while (Date.now() < deadline) {
-    await sleep(500);
-    const hr = await fetch(`${COMFY}/history/${promptId}`, { signal: AbortSignal.timeout(15000) });
-    if (!hr.ok) continue;
-    const hist = await hr.json();
-    const entry = hist[promptId];
-    if (!entry) continue;
-    if (entry.status?.status_str === "error" || entry.status?.completed === false && entry.status?.messages?.some((m) => m[0] === "execution_error")) {
-      const msg = JSON.stringify(entry.status?.messages || entry.status || {}).slice(0, 600);
-      const t = progressTasks.get(promptId); if (t) { t.status = "error"; t.updatedAt = Date.now(); }
-      throw new Error("ComfyUI 执行出错: " + msg);
-    }
-    if (entry.outputs) {
-      outputs = entry.outputs;
-      break;
-    }
+async function runWorkflow(wf, taskId = null) {
+  const controller = new AbortController();
+  if (taskId) {
+    if (!taskAborts.has(taskId)) taskAborts.set(taskId, new Set());
+    taskAborts.get(taskId).add(controller);
   }
-  if (!outputs) {
-    const t = progressTasks.get(promptId); if (t) { t.status = "error"; t.updatedAt = Date.now(); }
-    throw new Error("等待 ComfyUI 结果超时（10 分钟）");
-  }
+  let promptId = null;
+  try {
+    const body = JSON.stringify({ prompt: wf, client_id: GATEWAY_CLIENT_ID });
+    const pr = await comfyFetch("/prompt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      signal: controller.signal,
+    });
+    const result = await pr.json();
+    if (result.error) throw new Error("ComfyUI 拒绝任务: " + JSON.stringify(result.error).slice(0, 500));
+    promptId = result.prompt_id;
+    if (!promptId) throw new Error("ComfyUI 未返回 prompt_id: " + JSON.stringify(result).slice(0, 500));
+    console.log(`  [${promptId}] 任务已提交`);
+    // 注册进度追踪与取消映射
+    progressTasks.set(promptId, { status: "queued", step: 0, total: 0, percentage: 0, kind: "image", startedAt: Date.now(), updatedAt: Date.now() });
+    latestProgressId = promptId;
+    if (taskId) {
+      if (!taskPromptIds.has(taskId)) taskPromptIds.set(taskId, []);
+      taskPromptIds.get(taskId).push(promptId);
+    }
 
-  // 收集所有 SaveImage 输出的图片
-  const images = [];
-  for (const nodeOut of Object.values(outputs)) {
-    for (const img of nodeOut.images || []) {
-      const q = new URLSearchParams({
-        filename: img.filename,
-        subfolder: img.subfolder || "",
-        type: img.type || "output",
+    // 轮询 history，等结果
+    const deadline = Date.now() + 600000;
+    let outputs = null;
+    while (Date.now() < deadline) {
+      await sleep(500);
+      const hr = await fetch(`${COMFY}/history/${promptId}`, {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
       });
-      const vr = await comfyFetch("/view?" + q.toString());
-      const buf = Buffer.from(await vr.arrayBuffer());
-      images.push(buf.toString("base64"));
+      if (!hr.ok) continue;
+      const hist = await hr.json();
+      const entry = hist[promptId];
+      if (!entry) continue;
+      if (entry.status?.status_str === "error" || entry.status?.completed === false && entry.status?.messages?.some((m) => m[0] === "execution_error")) {
+        const msg = JSON.stringify(entry.status?.messages || entry.status || {}).slice(0, 600);
+        const t = progressTasks.get(promptId); if (t) { t.status = "error"; t.updatedAt = Date.now(); }
+        throw new Error("ComfyUI 执行出错: " + msg);
+      }
+      if (entry.outputs) {
+        outputs = entry.outputs;
+        break;
+      }
+    }
+    if (!outputs) {
+      const t = progressTasks.get(promptId); if (t) { t.status = "error"; t.updatedAt = Date.now(); }
+      throw new Error("等待 ComfyUI 结果超时（10 分钟）");
+    }
+
+    // 收集所有 SaveImage 输出的图片
+    const images = [];
+    for (const nodeOut of Object.values(outputs)) {
+      for (const img of nodeOut.images || []) {
+        const q = new URLSearchParams({
+          filename: img.filename,
+          subfolder: img.subfolder || "",
+          type: img.type || "output",
+        });
+        const vr = await comfyFetch("/view?" + q.toString());
+        const buf = Buffer.from(await vr.arrayBuffer());
+        images.push(buf.toString("base64"));
+      }
+    }
+    if (!images.length) {
+      const t = progressTasks.get(promptId); if (t) { t.status = "error"; t.updatedAt = Date.now(); }
+      throw new Error("ComfyUI 未产出图片");
+    }
+    const doneTask = progressTasks.get(promptId); if (doneTask) { doneTask.status = "done"; doneTask.percentage = 100; doneTask.updatedAt = Date.now(); }
+    console.log(`  [${promptId}] 完成，${images.length} 张图`);
+    return images;
+  } finally {
+    if (promptId && taskId) {
+      const list = taskPromptIds.get(taskId);
+      if (list) {
+        const idx = list.indexOf(promptId);
+        if (idx >= 0) list.splice(idx, 1);
+        if (!list.length) taskPromptIds.delete(taskId);
+      }
+    }
+    if (taskId) {
+      const set = taskAborts.get(taskId);
+      set?.delete(controller);
+      if (set && !set.size) taskAborts.delete(taskId);
     }
   }
-  if (!images.length) {
-    const t = progressTasks.get(promptId); if (t) { t.status = "error"; t.updatedAt = Date.now(); }
-    throw new Error("ComfyUI 未产出图片");
-  }
-  const doneTask = progressTasks.get(promptId); if (doneTask) { doneTask.status = "done"; doneTask.percentage = 100; doneTask.updatedAt = Date.now(); }
-  console.log(`  [${promptId}] 完成，${images.length} 张图`);
-  return images;
 }
 
 /* ----------------------------- 请求处理 ----------------------------- */
@@ -513,7 +548,7 @@ async function handleGeneration(req, res, isEdit) {
         if (wf["76"] && wf["76"].inputs && "noise_seed" in wf["76"].inputs) {
           wf["76"].inputs.noise_seed = seed;
         }
-        const imgs = await runWorkflow(wf);
+        const imgs = await runWorkflow(wf, body.taskId);
         allImages.push(...imgs);
         continue;
       }
@@ -532,7 +567,7 @@ async function handleGeneration(req, res, isEdit) {
         if (noiseId) wf[noiseId].inputs.noise_seed = seed;
         // 一致性 LoRA 若缺失则自动移除（UNET 直连）
         removeLoraIfMissing(wf);
-        const imgs = await runWorkflow(wf);
+        const imgs = await runWorkflow(wf, body.taskId);
         allImages.push(...imgs);
         continue;
       }
@@ -560,7 +595,7 @@ async function handleGeneration(req, res, isEdit) {
         if (latentId) delete wf[latentId];
       }
       if (isEdit) removeLoraIfMissing(wf);
-      const imgs = await runWorkflow(wf);
+      const imgs = await runWorkflow(wf, body.taskId);
       allImages.push(...imgs);
     }
 
@@ -639,7 +674,7 @@ async function handleOutpaint(req, res) {
       const noiseId = findNode(wf, "RandomNoise");
       if (noiseId) wf[noiseId].inputs.noise_seed = seed;
       removeLoraIfMissing(wf);
-      const imgs = await runWorkflow(wf);
+      const imgs = await runWorkflow(wf, body.taskId);
       allImages.push(...imgs);
     }
 
@@ -673,73 +708,102 @@ function h3Geometry(size, seconds) {
 }
 
 /** 提交 H3 工作流到 ComfyUI，轮询完成后把生成的视频从 /view 取回本地，返回本地文件路径 */
-async function runVideoWorkflow(wf, taskId) {
-  const body = JSON.stringify({ prompt: wf, client_id: `h3-${taskId}` });
-  const pr = await comfyFetch("/prompt", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body,
-  });
-  const result = await pr.json();
-  if (result.error) throw new Error("ComfyUI 拒绝任务: " + JSON.stringify(result.error).slice(0, 500));
-  const promptId = result.prompt_id;
-  if (!promptId) throw new Error("ComfyUI 未返回 prompt_id");
-  console.log(`  [视频 ${taskId}] ComfyUI prompt=${promptId} 已提交`);
-  // 注册进度追踪：视频同样走 /v1/images/progress，让画布进度条显示真实采样进度
-  progressTasks.set(promptId, { status: "queued", step: 0, total: 0, percentage: 0, kind: "video", startedAt: Date.now(), updatedAt: Date.now() });
-  latestProgressId = promptId;
-  const owner = videoTasks.get(taskId);
-  if (owner) owner.promptId = promptId;
-
-  // 轮询 history，视频生成较慢，放宽到 20 分钟
-  const deadline = Date.now() + 20 * 60000;
-  let outputs = null;
-  while (Date.now() < deadline) {
-    await sleep(1000);
-    const hr = await fetch(`${COMFY}/history/${promptId}`, { signal: AbortSignal.timeout(15000) });
-    if (!hr.ok) continue;
-    const hist = await hr.json();
-    const entry = hist[promptId];
-    if (!entry) continue;
-    const st = entry.status || {};
-    if (st.status_str === "error" || st.messages?.some((m) => m[0] === "execution_error")) {
-      const msg = JSON.stringify(st.messages || st).slice(0, 800);
-      throw new Error("ComfyUI 视频执行出错: " + msg);
-    }
-    if (entry.outputs) { outputs = entry.outputs; break; }
+async function runVideoWorkflow(wf, taskId, canvasTaskId = null) {
+  const controller = new AbortController();
+  if (canvasTaskId) {
+    if (!taskAborts.has(canvasTaskId)) taskAborts.set(canvasTaskId, new Set());
+    taskAborts.get(canvasTaskId).add(controller);
   }
-  if (!outputs) throw new Error("等待视频结果超时（20 分钟）");
+  let promptId = null;
+  try {
+    const body = JSON.stringify({ prompt: wf, client_id: `h3-${taskId}` });
+    const pr = await comfyFetch("/prompt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      signal: controller.signal,
+    });
+    const result = await pr.json();
+    if (result.error) throw new Error("ComfyUI 拒绝任务: " + JSON.stringify(result.error).slice(0, 500));
+    promptId = result.prompt_id;
+    if (!promptId) throw new Error("ComfyUI 未返回 prompt_id");
+    console.log(`  [视频 ${taskId}] ComfyUI prompt=${promptId} 已提交`);
+    // 注册进度追踪：视频同样走 /v1/images/progress，让画布进度条显示真实采样进度
+    progressTasks.set(promptId, { status: "queued", step: 0, total: 0, percentage: 0, kind: "video", startedAt: Date.now(), updatedAt: Date.now() });
+    latestProgressId = promptId;
+    const owner = videoTasks.get(taskId);
+    if (owner) owner.promptId = promptId;
+    if (canvasTaskId) {
+      if (!taskPromptIds.has(canvasTaskId)) taskPromptIds.set(canvasTaskId, []);
+      taskPromptIds.get(canvasTaskId).push(promptId);
+    }
 
-  // 找 SaveVideo / VHS_VideoCombine 的输出（gifs 或 videos 字段）
-  // 关键：只取 type=output 的结果。LoadVideo 等输入节点也会暴露 images，
-  // 但 type=input，若误取会把原始输入视频当成结果（放大后分辨率不变就是这个问题）。
-  for (const nodeOut of Object.values(outputs)) {
-    const media = nodeOut.gifs || nodeOut.videos || nodeOut.images || [];
-    for (const item of media) {
-      if (!item.filename) continue;
-      if (item.type && item.type !== "output") continue; // 跳过 input/temp 等非最终输出
-      const ext = path.extname(item.filename) || ".mp4";
-      const q = new URLSearchParams({
-        filename: item.filename,
-        subfolder: item.subfolder || "",
-        type: item.type || "output",
+    // 轮询 history，视频生成较慢，放宽到 20 分钟
+    const deadline = Date.now() + 20 * 60000;
+    let outputs = null;
+    while (Date.now() < deadline) {
+      await sleep(1000);
+      const hr = await fetch(`${COMFY}/history/${promptId}`, {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
       });
-      const vr = await comfyFetch("/view?" + q.toString());
-      const buf = Buffer.from(await vr.arrayBuffer());
-      const outFile = path.join(VIDEO_OUT_DIR, `${taskId}${ext}`);
-      fs.writeFileSync(outFile, buf);
-      console.log(`  [视频 ${taskId}] 完成: ${outFile} (${(buf.length / 1024 / 1024).toFixed(1)} MB)`);
-      return outFile;
+      if (!hr.ok) continue;
+      const hist = await hr.json();
+      const entry = hist[promptId];
+      if (!entry) continue;
+      const st = entry.status || {};
+      if (st.status_str === "error" || st.messages?.some((m) => m[0] === "execution_error")) {
+        const msg = JSON.stringify(st.messages || st).slice(0, 800);
+        throw new Error("ComfyUI 视频执行出错: " + msg);
+      }
+      if (entry.outputs) { outputs = entry.outputs; break; }
+    }
+    if (!outputs) throw new Error("等待视频结果超时（20 分钟）");
+
+    // 找 SaveVideo / VHS_VideoCombine 的输出（gifs 或 videos 字段）
+    // 关键：只取 type=output 的结果。LoadVideo 等输入节点也会暴露 images，
+    // 但 type=input，若误取会把原始输入视频当成结果（放大后分辨率不变就是这个问题）。
+    for (const nodeOut of Object.values(outputs)) {
+      const media = nodeOut.gifs || nodeOut.videos || nodeOut.images || [];
+      for (const item of media) {
+        if (!item.filename) continue;
+        if (item.type && item.type !== "output") continue; // 跳过 input/temp 等非最终输出
+        const ext = path.extname(item.filename) || ".mp4";
+        const q = new URLSearchParams({
+          filename: item.filename,
+          subfolder: item.subfolder || "",
+          type: item.type || "output",
+        });
+        const vr = await comfyFetch("/view?" + q.toString());
+        const buf = Buffer.from(await vr.arrayBuffer());
+        const outFile = path.join(VIDEO_OUT_DIR, `${taskId}${ext}`);
+        fs.writeFileSync(outFile, buf);
+        console.log(`  [视频 ${taskId}] 完成: ${outFile} (${(buf.length / 1024 / 1024).toFixed(1)} MB)`);
+        return outFile;
+      }
+    }
+    throw new Error("ComfyUI 未产出视频文件");
+  } finally {
+    if (promptId && canvasTaskId) {
+      const list = taskPromptIds.get(canvasTaskId);
+      if (list) {
+        const idx = list.indexOf(promptId);
+        if (idx >= 0) list.splice(idx, 1);
+        if (!list.length) taskPromptIds.delete(canvasTaskId);
+      }
+    }
+    if (canvasTaskId) {
+      const set = taskAborts.get(canvasTaskId);
+      set?.delete(controller);
+      if (set && !set.size) taskAborts.delete(canvasTaskId);
     }
   }
-  throw new Error("ComfyUI 未产出视频文件");
 }
 
 /** 异步执行视频任务，更新任务表状态 */
-async function processVideoTask(taskId, wf) {
+async function processVideoTask(taskId, wf, canvasTaskId = null) {
   try {
     videoTasks.get(taskId).status = "in_progress";
-    const file = await runVideoWorkflow(wf, taskId);
+    const file = await runVideoWorkflow(wf, taskId, canvasTaskId);
     const task = videoTasks.get(taskId);
     task.status = "completed";
     task.file = file;
@@ -797,10 +861,10 @@ async function handleVideoSubmit(req, res) {
       created: Math.floor(Date.now() / 1000),
       file: null,
       error: null,
-      meta: { prompt: prompt.slice(0, 120), width, height, length, model, mode },
+      meta: { prompt: prompt.slice(0, 120), width, height, length, model, mode, canvasTaskId: body.taskId || null },
     });
     // 后台跑，不阻塞提交响应
-    processVideoTask(taskId, wf);
+    processVideoTask(taskId, wf, body.taskId || null);
     return json(res, 200, { id: taskId, status: "queued", created: Math.floor(Date.now() / 1000) });
   } catch (e) {
     console.error("视频提交错误:", e.message);
@@ -1271,6 +1335,46 @@ async function handleSystemFree(res) {
   }
 }
 
+/** POST /system/cancel —— 画布点「取消生成」时真正中断 ComfyUI 作业 */
+async function handleSystemCancel(req, res) {
+  const raw = await readBody(req);
+  let body = {};
+  try { body = JSON.parse(raw.toString("utf8") || "{}"); } catch {}
+  const taskId = String(body.taskId || "");
+  const ids = new Set(taskPromptIds.get(taskId) || []);
+  for (const [id, task] of videoTasks) {
+    if (task.meta?.canvasTaskId && task.meta.canvasTaskId === taskId && task.promptId) ids.add(task.promptId);
+  }
+  try {
+    if (ids.size) {
+      await comfyFetch("/api/jobs/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job_ids: [...ids] }),
+      });
+      for (const promptId of ids) {
+        const t = progressTasks.get(promptId);
+        if (t) { t.status = "cancelled"; t.updatedAt = Date.now(); }
+      }
+      console.log(`[系统] 已取消画布任务 ${taskId} 的 ComfyUI 作业: ${[...ids].join(", ")}`);
+    } else {
+      // 没有映射（老任务/网关重启）：退化为全局中断当前作业
+      await comfyFetch("/interrupt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      console.log(`[系统] 任务 ${taskId} 无 prompt 映射，已全局中断 ComfyUI 当前作业`);
+    }
+    for (const controller of taskAborts.get(taskId) || []) controller.abort();
+    taskAborts.delete(taskId);
+    taskPromptIds.delete(taskId);
+    return json(res, 200, { cancelled: true, ids: [...ids] });
+  } catch (e) {
+    return json(res, 500, { error: { message: "取消失败: " + e.message } });
+  }
+}
+
 /* ----------------------------- 版本信息（画布版本更新弹窗） ----------------------------- */
 function textFile(res, file) {
   cors(res);
@@ -1319,6 +1423,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/system/free") {
       return await handleSystemFree(res);
+    }
+    if (req.method === "POST" && url.pathname === "/system/cancel") {
+      return await handleSystemCancel(req, res);
     }
     // 版本更新弹窗数据源（读本地文件）
     if (req.method === "GET" && url.pathname === "/version") {

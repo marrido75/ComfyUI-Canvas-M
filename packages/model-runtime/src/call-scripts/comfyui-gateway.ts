@@ -6,10 +6,11 @@ import type { CallScript } from "@infinite-canvas/shared/models";
  * 源码与 plugins/comfyui-canvas/src/call-scripts.ts 保持一致。
  */
 const imageSource = String.raw`async function main(params) {
-const { model, prompt, images, options, apiKey, utils } = params;
+const { model, prompt, images, options, apiKey, utils, canvasTaskId } = params;
 const { size, count, seedMode, seed } = options;
 const fields = { model: model, prompt: prompt, n: count || 1, response_format: "b64_json" };
 if (size) fields.size = size;
+if (canvasTaskId) fields.taskId = canvasTaskId;
 if (seedMode === "fixed") {
     fields.seedMode = "fixed";
     if (seed !== undefined && seed !== null && String(seed) !== "") fields.seed = String(seed);
@@ -22,6 +23,7 @@ if (images.length) {
     form.set("prompt", prompt);
     form.set("n", String(count || 1));
     if (size) form.set("size", size);
+    if (canvasTaskId) form.set("taskId", canvasTaskId);
     form.set("seedMode", seedMode === "fixed" ? "fixed" : "random");
     if (seedMode === "fixed" && seed !== undefined && seed !== null && String(seed) !== "") form.set("seed", String(seed));
     for (const image of images) {
@@ -51,7 +53,7 @@ return data.data || data.images || data.results;
 }`;
 
 const videoSource = String.raw`async function main(params) {
-const { model, prompt, images, taskId, options, apiKey, utils } = params;
+const { model, prompt, images, taskId, canvasTaskId, options, apiKey, utils } = params;
 
 function unwrap(payload) {
     if (payload.error) {
@@ -80,6 +82,7 @@ if (taskId) {
 const form = new FormData();
 form.set("model", model);
 form.set("prompt", prompt);
+if (canvasTaskId) form.set("taskId", canvasTaskId);
 form.set("seconds", String(options.seconds || 3));
 form.set("size", options.size || "864x480");
 form.set("mode", options.mode || "t2v");

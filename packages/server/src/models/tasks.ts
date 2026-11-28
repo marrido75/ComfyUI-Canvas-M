@@ -7,6 +7,8 @@ import { logger } from "../utils/logger.js";
 import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import { executeModel, type RemoteVideo } from "./execute.js";
 
+const GATEWAY_CANCEL_URL = process.env.GATEWAY_CANCEL_URL || "http://127.0.0.1:8190/system/cancel";
+
 type TaskRecord = { snapshot: ModelTask; fingerprint: string; remote?: RemoteVideo };
 type Worker = { controller: AbortController; started: Promise<void>; done: Promise<void> };
 
@@ -184,6 +186,22 @@ export class ModelTasks {
     async cancel(taskId: string) {
         await this.ready;
         await this.opening.get(taskId);
+        // 本地网关任务：先通知网关中断 ComfyUI 里的实际作业，否则仅断开 HTTP
+        // 连接会让 ComfyUI 继续跑完，画布点了取消也停不下来。
+        const row = await this.storage.read<TaskRecord>("task", taskId);
+        const model = row?.value?.snapshot.model || "";
+        if (/^(image-|video-minimax-h3|video-relayvsr)/.test(model)) {
+            try {
+                await fetch(GATEWAY_CANCEL_URL, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ taskId }),
+                    signal: AbortSignal.timeout(10000),
+                });
+            } catch (error) {
+                logger.warn("Gateway cancel failed", { taskId, error: error instanceof Error ? error.message : error });
+            }
+        }
         const worker = this.workers.get(taskId);
         worker?.controller.abort();
         await worker?.done;

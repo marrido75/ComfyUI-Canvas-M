@@ -15,7 +15,7 @@ export type ModelRun = Pick<ScriptArgs, "prompt" | "options" | "signal" | "onDel
     config: ModelExecutionConfig;
     /** 提交生成时校验调用方式仍可用；查询原任务继续使用提交时的源码。 */
     scripts: SavedCallScripts;
-    /** 远端视频任务标识，仅查询时使用。 */
+    /** 画布任务 id：生成时传给脚本（本地网关用于精准取消），视频查询时为远端任务 id。 */
     taskId?: string;
     /** 校验通过后再读取参考素材。 */
     inputs?: (signal?: AbortSignal) => Promise<ModelInputs>;
@@ -90,7 +90,9 @@ export async function executeModel<A extends ModelAction>(run: ModelRun & { acti
             signal,
             onDelta,
             onUpstream: run.onUpstream,
+            // taskId 在视频查询时是网关视频 id；canvasTaskId 在生成阶段也可用，供网关精准取消
             taskId: action === "video-query" ? run.taskId : undefined,
+            canvasTaskId: action === "video-query" ? undefined : run.taskId,
         }, host);
     } catch (error) {
         if (action === "video-query" && axios.isAxiosError(error) && error.response?.status === 200 && error.response.data?.error) {

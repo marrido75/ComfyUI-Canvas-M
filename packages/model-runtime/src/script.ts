@@ -37,6 +37,8 @@ export type ScriptArgs = {
     /** 记录脚本实际发给模型服务的请求与返回。 */
     onUpstream?: (entry: ModelCallUpstream) => void;
     taskId?: string;
+    /** 画布任务 id，生成阶段也可用；本地网关用它精准取消 ComfyUI 作业。 */
+    canvasTaskId?: string;
 };
 
 export type ScriptHost = {
@@ -245,6 +247,7 @@ export async function runScript<T = unknown>(args: ScriptArgs, host: ScriptHost)
         tools: args.tools,
         options: args.options ?? {},
         taskId: args.taskId,
+        canvasTaskId: args.canvasTaskId,
         signal,
         utils: {
             http: createPluginHttp(config, host, { signal, onUpstream: args.onUpstream }),

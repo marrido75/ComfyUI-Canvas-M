@@ -242,6 +242,63 @@ function openBrowser() {
   }
 }
 
+// 每次启动把 ComfyUI 网关的调用脚本与渠道配置写回画布服务。
+// 浏览器加载/插件状态变化可能把 scripts/state 与 channels 覆盖为默认值，
+// 导致视频报 Not found、模型掉回内置脚本，这里做幂等恢复。
+async function restoreCustomConfig() {
+  try {
+    const srcFile = path.join(ROOT, "plugins", "comfyui-canvas", "src", "call-scripts.ts");
+    const source = fs.readFileSync(srcFile, "utf8");
+    const extract = (name) => {
+      const marker = `const ${name} = String.raw\``;
+      const start = source.indexOf(marker);
+      if (start < 0) throw new Error(`未找到脚本 ${name}`);
+      const bodyStart = start + marker.length;
+      const end = source.indexOf("`;", bodyStart);
+      if (end < 0) throw new Error(`脚本 ${name} 未闭合`);
+      return source.slice(bodyStart, end);
+    };
+    const scripts = [
+      {
+        id: "comfyui-image",
+        name: "ComfyUI 网关生图",
+        description: "走本地网关（8190）：Qwen Image 2.1 / MOSS 加速 / Krea2 二采 / Z-Image。",
+        capability: "image",
+        source: extract("imageSource"),
+      },
+      {
+        id: "comfyui-video",
+        name: "ComfyUI 网关视频",
+        description: "走本地网关（8190）：MiniMax H3 文生视频。",
+        capability: "video",
+        source: extract("videoSource"),
+      },
+    ];
+    const scriptRes = await fetch(`http://127.0.0.1:${CANVAS_PORT}/api/storage/scripts/state`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        value: { state: { scripts: [], removedBuiltinIds: [], pluginScripts: scripts }, version: 1 },
+        clientId: "console-restore",
+      }),
+    });
+    const channelFile = path.join(ROOT, "gateway", "setup-channel.json");
+    const channelBody = fs.readFileSync(channelFile, "utf8");
+    const channelRes = await fetch(`http://127.0.0.1:${CANVAS_PORT}/api/channels`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: channelBody,
+    });
+    if (scriptRes.ok && channelRes.ok) {
+      write(`${C.dim}  ↳ 已恢复网关调用脚本与渠道配置${C.reset}\n`);
+    } else {
+      write(`${C.warn}  ↳ 配置恢复未完全成功 (脚本 ${scriptRes.status} / 渠道 ${channelRes.status})${C.reset}\n`);
+    }
+  } catch (err) {
+    write(`${C.warn}  ↳ 配置恢复跳过: ${err.message}${C.reset}\n`);
+  }
+}
+
 async function startService(id) {
   if (shuttingDown) return;
   const svc = SERVICES[id];
@@ -430,6 +487,9 @@ if (failed.length === 0) {
   write(`\n${C.err}以下服务启动失败: ${failed.map((id) => SERVICES[id].name).join(" / ")}${C.reset}\n`);
 }
 write(`\n  ${C.dim}画布地址${C.reset} ${C.ok}http://127.0.0.1:${CANVAS_PORT}/${C.reset}\n\n`);
+
+// 恢复网关脚本与渠道配置（浏览器/插件状态可能把配置覆盖掉）
+await restoreCustomConfig();
 
 // 启动后自动打开画布（只开 3000，不碰 8188）
 if (!NO_BROWSER) {

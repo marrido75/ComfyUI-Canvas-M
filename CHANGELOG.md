@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v1.0.0-m2 - 2026-11-28
+
++ [修复] `start-all.bat` 双击闪退：原脚本为 LF 换行，Windows cmd 解析多行括号块错乱；改为 CRLF（UTF-8 无 BOM）。
++ [修复] 视频生成报 `Not found`、模型掉回内置脚本、工作流页面消失：浏览器加载画布时会把 `scripts/state` 与 `channels` 覆盖为默认值，清空插件的 `comfyui-image`/`comfyui-video` 调用脚本。现 `console.js` 每次启动后自动把网关脚本与渠道配置幂等写回画布服务，不再依赖浏览器状态。
++ [验证] 网关视频提交→查询链路正常（H3 任务进入 ComfyUI 队列、进度推进）。
+
 ## v1.0.0-m1 - 2026-11-28
 
 + [新增] 基于上游 v1.0.0 建立独立定制版（目录 `ComfyUI-Canvas-M`），保留旧版 `ComfyUI-Canvas` 不动，两者共用同一套 ComfyUI 模型与输出。

@@ -55,6 +55,8 @@ export const nodeMetadataSchema = z.object({
     quality: z.string().optional(),
     background: z.string().optional(),
     count: z.number().optional(),
+    seedMode: z.string().optional(),
+    seed: z.string().optional(),
     textCount: z.number().optional(),
     texts: z.array(nodeTextSchema).optional(),
     primaryTextId: z.string().optional(),

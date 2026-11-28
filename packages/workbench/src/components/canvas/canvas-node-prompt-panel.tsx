@@ -194,6 +194,8 @@ function buildNodeConfig(globalConfig: AiConfig, node: ReadonlyCanvasNode, mode:
         size: node.metadata?.size || (mode === "video" ? globalConfig.videoSize : globalConfig.size) || defaultConfig.size,
         videoSize: node.metadata?.size || globalConfig.videoSize || defaultConfig.videoSize,
         background: node.metadata?.background ?? globalConfig.background ?? defaultConfig.background,
+        seedMode: node.metadata?.seedMode || globalConfig.seedMode || defaultConfig.seedMode,
+        seed: node.metadata?.seed ?? globalConfig.seed ?? defaultConfig.seed,
         videoSeconds: node.metadata?.seconds || globalConfig.videoSeconds || defaultConfig.videoSeconds,
         vquality: node.metadata?.vquality || globalConfig.vquality || defaultConfig.vquality,
         videoGenerateAudio: node.metadata?.generateAudio || globalConfig.videoGenerateAudio || defaultConfig.videoGenerateAudio,

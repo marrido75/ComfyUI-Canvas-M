@@ -671,6 +671,8 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                           quality: savedImageMetadata.quality || effectiveConfig.quality,
                           size: savedImageMetadata.size || effectiveConfig.size,
                           background: savedImageMetadata.background ?? effectiveConfig.background,
+                          seedMode: savedImageMetadata.seedMode || effectiveConfig.seedMode,
+                          seed: savedImageMetadata.seed ?? effectiveConfig.seed,
                           count: "1",
                       }
                     : { ...buildGenerationConfig(effectiveConfig, node, node.type === CanvasNodeType.Text ? "text" : node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Audio ? "audio" : "image"), count: "1" };

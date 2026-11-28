@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v1.0.0-m14 - 2026-11-28
+
++ [清理] 删除本地使用 ComfyUI 画布完全用不到的上游文件（共 347 个条目）：Web/桌面/文档多端源码（`apps/desktop`、`apps/web`、`apps/docs`、`apps/proxy`）、AI 编码助手配置（`.agents`、`agent-plugins`、`AGENTS.md`）、未部署的上游插件（`plugins/` 下除 `comfyui-canvas` 外的 7 个）、云端部署配置与发布脚本（`Dockerfile`、`docker-compose*.yml`、`nginx.conf`、`render.yaml`、`vercel.json`、`.dockerignore`、`scripts/`）、README 品牌图片（`assets/`）。
++ [保留] 本地运行必需的 `gateway/`、`apps/cli/`（含 dist）、`packages/`、`plugins/comfyui-canvas/`、`data/`（用户数据）、`node_modules/` 与全部配置脚本均未改动。
++ [验证] `pnpm build:cli` 构建通过，确认删除不影响画布构建；`pnpm-lock.yaml` 同步移除已删包的依赖声明。三服务启动链路（ComfyUI / 网关 / CLI）完好。所有删除文件均可通过 `git checkout a30283f -- <路径>` 恢复。
+
 ## v1.0.0-m13 - 2026-11-28
 
 + [修复] 图片节点「重新生成」时比例丢失：画布尺寸档位选「自动」时前端把尺寸存成比例字符串（如 `9:16`），网关 `parseSize()` 只认 `1024x1024` 这样的像素格式，解析失败回退到 1:1，导致原本 9:16 的竖图重新生成后变成方图。

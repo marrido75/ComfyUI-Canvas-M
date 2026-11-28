@@ -1,0 +1,109 @@
+import type { CallScript } from "@infinite-canvas/shared/models";
+
+/**
+ * 本地 ComfyUI 网关调用方式。
+ * 内置这两个脚本，避免浏览器插件尚未加载时设置页把模型显示成「选择调用方式」。
+ * 源码与 plugins/comfyui-canvas/src/call-scripts.ts 保持一致。
+ */
+const imageSource = String.raw`async function main(params) {
+const { model, prompt, images, options, apiKey, utils } = params;
+const { size, count } = options;
+const fields = { model: model, prompt: prompt, n: count || 1, response_format: "b64_json" };
+if (size) fields.size = size;
+
+let data;
+if (images.length) {
+    const form = new FormData();
+    form.set("model", model);
+    form.set("prompt", prompt);
+    form.set("n", String(count || 1));
+    if (size) form.set("size", size);
+    for (const image of images) {
+        form.append("image[]", await utils.toBlob(image), "ref.png");
+    }
+    data = await utils.request({
+        method: "post",
+        url: utils.http.url("/images/edits"),
+        headers: { Authorization: "Bearer " + apiKey },
+        data: form,
+        timeout: 600000,
+    });
+} else {
+    data = await utils.request({
+        method: "post",
+        url: utils.http.url("/images/generations"),
+        headers: { Authorization: "Bearer " + apiKey },
+        data: fields,
+        timeout: 600000,
+    });
+}
+if (data.error) {
+    const detail = typeof data.error === "string" ? data.error : data.error?.message || "";
+    throw new Error(detail ? "ComfyUI 网关生图失败: " + detail : "ComfyUI 网关生图失败");
+}
+return data.data || data.images || data.results;
+}`;
+
+const videoSource = String.raw`async function main(params) {
+const { model, prompt, images, taskId, options, apiKey, utils } = params;
+
+function unwrap(payload) {
+    if (payload.error) {
+        const detail = typeof payload.error === "string" ? payload.error : payload.error?.message || "";
+        throw new Error(detail ? "ComfyUI 网关视频失败: " + detail : "ComfyUI 网关视频失败");
+    }
+    return payload;
+}
+
+if (taskId) {
+    const state = unwrap(await utils.http.get("/videos/" + encodeURIComponent(taskId)));
+    if (state.status === "failed" || state.status === "cancelled") {
+        return { status: "failed", message: state.error || "视频生成失败" };
+    }
+    const url = state.video_url || state.url || state.content?.url;
+    if (url) {
+        return { status: "completed", result: { url: new URL(url, params.utils.http.url("/")).href } };
+    }
+    if (state.status === "completed") {
+        const blob = await utils.http.get("/videos/" + encodeURIComponent(taskId) + "/content", { responseType: "blob" });
+        return { status: "completed", result: blob };
+    }
+    return { status: "pending" };
+}
+
+const form = new FormData();
+form.set("model", model);
+form.set("prompt", prompt);
+form.set("seconds", String(options.seconds || 3));
+form.set("size", options.size || "864x480");
+form.set("mode", options.mode || "t2v");
+for (const image of images) {
+    form.append("image[]", await utils.toBlob(image), "ref.png");
+}
+const created = unwrap(await utils.request({
+    method: "post",
+    url: utils.http.url("/videos"),
+    headers: { Authorization: "Bearer " + apiKey },
+    data: form,
+    timeout: 600000,
+}));
+if (!created.id) throw new Error("ComfyUI 网关未返回任务 id");
+return { id: created.id };
+}`;
+
+export const comfyuiGatewayScripts: CallScript[] = [
+    {
+        id: "comfyui-image",
+        name: "ComfyUI 网关生图",
+        description: "走本地网关（8190）：Qwen Image 2.1 / MOSS 加速 / Krea2 二采 / Z-Image。支持文生图、图生图、局部重绘。",
+        capability: "image",
+        source: imageSource,
+    },
+    {
+        id: "comfyui-video",
+        name: "ComfyUI 网关视频",
+        description: "走本地网关（8190）：MiniMax H3 视频生成，无参考图时为文生图模式，含进度查询与下载。",
+        capability: "video",
+        source: videoSource,
+    },
+];

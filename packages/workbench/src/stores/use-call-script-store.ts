@@ -66,5 +66,7 @@ export function setPluginCallScripts(pluginScripts: CallScript[]) {
 }
 
 export function listCallScripts(saved: CallScript[] = useCallScriptStore.getState().scripts, removedBuiltinIds: string[] = useCallScriptStore.getState().removedBuiltinIds, pluginScripts: CallScript[] = useCallScriptStore.getState().pluginScripts): CallScript[] {
-    return [...builtinCallScripts.filter((script) => !removedBuiltinIds.includes(script.id)), ...pluginScripts, ...saved];
+    // 插件贡献与内置脚本可能同 id（本地网关脚本两者都有），按 id 去重，插件/自定义版本优先。
+    const all = [...builtinCallScripts.filter((script) => !removedBuiltinIds.includes(script.id)), ...pluginScripts, ...saved];
+    return [...new Map(all.map((script) => [script.id, script])).values()];
 }

@@ -43,6 +43,8 @@ export type AiConfig = {
     size: string;
     background: string;
     count: string;
+    seedMode: string;
+    seed: string;
     canvasImageCount: string;
     proxyEnabled: boolean;
     proxyUrl: string;
@@ -83,6 +85,8 @@ export const defaultConfig: AiConfig = {
     size: "1:1",
     background: "",
     count: "1",
+    seedMode: "random",
+    seed: "",
     canvasImageCount: "3",
     proxyEnabled: false,
     proxyUrl: DEFAULT_LOCAL_PROXY_URL,

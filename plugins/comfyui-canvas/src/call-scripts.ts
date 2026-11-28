@@ -4,8 +4,8 @@ import { callScripts } from "@infinite-canvas/plugin-sdk/builtin";
  * ComfyUI 网关调用方式。
  *
  * 网关（默认 http://127.0.0.1:8190）对外提供 OpenAI 兼容接口：
- *   POST /v1/images/generations  { model, prompt, n, size }
- *   POST /v1/images/edits        multipart image[] + { model, prompt, n, size }
+ *   POST /v1/images/generations  { model, prompt, n, size, seedMode, seed }
+ *   POST /v1/images/edits        multipart image[] + { model, prompt, n, size, seedMode, seed }
  *   POST /v1/videos              { model, prompt, seconds, size, mode }
  *   GET  /v1/videos/{id}         -> { id, status, video_url }
  *   GET  /v1/videos/{id}/content -> MP4
@@ -19,9 +19,13 @@ import { callScripts } from "@infinite-canvas/plugin-sdk/builtin";
 
 const imageSource = String.raw`async function main(params) {
 const { model, prompt, images, options, apiKey, utils } = params;
-const { size, count } = options;
+const { size, count, seedMode, seed } = options;
 const fields = { model: model, prompt: prompt, n: count || 1, response_format: "b64_json" };
 if (size) fields.size = size;
+if (seedMode === "fixed") {
+    fields.seedMode = "fixed";
+    if (seed !== undefined && seed !== null && String(seed) !== "") fields.seed = String(seed);
+}
 
 let data;
 if (images.length) {
@@ -30,6 +34,8 @@ if (images.length) {
     form.set("prompt", prompt);
     form.set("n", String(count || 1));
     if (size) form.set("size", size);
+    form.set("seedMode", seedMode === "fixed" ? "fixed" : "random");
+    if (seedMode === "fixed" && seed !== undefined && seed !== null && String(seed) !== "") form.set("seed", String(seed));
     for (const image of images) {
         form.append("image[]", await utils.toBlob(image), "ref.png");
     }

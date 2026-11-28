@@ -404,6 +404,25 @@ async function runWorkflow(wf) {
 }
 
 /* ----------------------------- 请求处理 ----------------------------- */
+
+/** 随机/固定种子：固定模式可填 seed，留空时按提示词+尺寸+模型生成稳定种子 */
+function requestSeed(body, prompt) {
+  if (String(body.seedMode || "") === "fixed") {
+    const raw = String(body.seed ?? "").trim();
+    if (/^\d+$/.test(raw)) {
+      const value = Number(raw);
+      if (Number.isFinite(value)) return Math.min(4294967295, Math.floor(value));
+    }
+    let hash = 2166136261;
+    for (const char of `${prompt}|${body.size || ""}|${body.model || ""}`) {
+      hash ^= char.charCodeAt(0);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  }
+  return Math.floor(Math.random() * 4294967295);
+}
+
 async function handleGeneration(req, res, isEdit) {
   try {
     const raw = await readBody(req);
@@ -471,6 +490,8 @@ async function handleGeneration(req, res, isEdit) {
 
     const allImages = [];
     for (let i = 0; i < n; i++) {
+      const seed = requestSeed(body, prompt);
+      console.log(`  第 ${i + 1}/${n} 张 种子=${seed} (${String(body.seedMode || "random")})`);
       /* ---------- 额外文生图模型（MOSS / Z-Image / Krea2）：扁平 API 工作流 ---------- */
       if (extraModel) {
         const wf = loadWorkflow(extraModel.workflow);
@@ -485,9 +506,12 @@ async function handleGeneration(req, res, isEdit) {
             wf[key].inputs.height = height;
           }
         }
-        // 随机种子：KSampler 的 seed（id "7"）
+        // 种子：KSampler 的 seed（id "7"），二采阶段 noise_seed（id "76"）
         if (wf["7"] && wf["7"].class_type === "KSampler") {
-          wf["7"].inputs.seed = Math.floor(Math.random() * 4294967295);
+          wf["7"].inputs.seed = seed;
+        }
+        if (wf["76"] && wf["76"].inputs && "noise_seed" in wf["76"].inputs) {
+          wf["76"].inputs.noise_seed = seed;
         }
         const imgs = await runWorkflow(wf);
         allImages.push(...imgs);
@@ -505,7 +529,7 @@ async function handleGeneration(req, res, isEdit) {
         wf[encId].inputs.latent_width = mw;
         wf[encId].inputs.latent_height = mh;
         const noiseId = findNode(wf, "RandomNoise");
-        if (noiseId) wf[noiseId].inputs.noise_seed = Math.floor(Math.random() * 4294967295);
+        if (noiseId) wf[noiseId].inputs.noise_seed = seed;
         // 一致性 LoRA 若缺失则自动移除（UNET 直连）
         removeLoraIfMissing(wf);
         const imgs = await runWorkflow(wf);
@@ -524,7 +548,7 @@ async function handleGeneration(req, res, isEdit) {
         wf[latentId].inputs.width = width;
         wf[latentId].inputs.height = height;
       }
-      if (noiseId) wf[noiseId].inputs.noise_seed = Math.floor(Math.random() * 4294967295);
+      if (noiseId) wf[noiseId].inputs.noise_seed = seed;
       if (isEdit && refNames.length) {
         const imagesInput = {};
         refNames.forEach((name, idx) => {
@@ -598,6 +622,7 @@ async function handleOutpaint(req, res) {
 
     const allImages = [];
     for (let i = 0; i < n; i++) {
+      const seed = requestSeed(body, userPrompt || "outpaint");
       const wf = loadWorkflow(OUTPAINT_WORKFLOW);
       wf["9100"].inputs.image = srcName;
       wf["4800"].inputs["单位"] = unit;
@@ -612,7 +637,7 @@ async function handleOutpaint(req, res) {
           : "移除图像中的灰色区域，无缝自然延展为完整图像。";
       }
       const noiseId = findNode(wf, "RandomNoise");
-      if (noiseId) wf[noiseId].inputs.noise_seed = Math.floor(Math.random() * 4294967295);
+      if (noiseId) wf[noiseId].inputs.noise_seed = seed;
       removeLoraIfMissing(wf);
       const imgs = await runWorkflow(wf);
       allImages.push(...imgs);

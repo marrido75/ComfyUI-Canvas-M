@@ -65,7 +65,7 @@ export type ImageModelRequest = {
     call: ModelCall;
     prompt: string;
     images: ModelMediaInput[];
-    options: { size?: string; ratio?: string; resolution?: string; quality?: string; count: number; background?: string };
+    options: { size?: string; ratio?: string; resolution?: string; quality?: string; count: number; background?: string; seedMode?: string; seed?: string };
 };
 
 export type TextModelRequest = { call: ModelCall; messages: AiTextMessage[] };

@@ -23,7 +23,7 @@ export const imageScaleOptions = mediaScaleOptions.map((value) => ({ value, labe
 
 type ImageSettingsPanelProps = {
     config: AiConfig;
-    onConfigChange: (key: "quality" | "size" | "count" | "background", value: string) => void;
+    onConfigChange: (key: "quality" | "size" | "count" | "background" | "seedMode" | "seed", value: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
     className?: string;
@@ -35,6 +35,8 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
     const [snapDimensionToStep, setSnapDimensionToStep] = useState(true);
     const quality = config.quality || "auto";
     const count = Math.max(1, Math.floor(Math.abs(Number(config.count)) || 1));
+    const seedMode = config.seedMode === "fixed" ? "fixed" : "random";
+    const seedValue = config.seed || "";
     const activeSize = config.size || "auto";
     const transparentBackground = config.background === "transparent";
     const selectedScale = inferMediaScale(activeSize);
@@ -145,6 +147,39 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         ))}
                     </div>
                 </div>}
+            <div className="space-y-2.5">
+                <SettingTitle color={theme.node.muted}>种子</SettingTitle>
+                <div className="grid grid-cols-2 gap-2.5">
+                    <OptionPill selected={seedMode === "random"} theme={theme} onClick={() => onConfigChange("seedMode", "random")}>随机种子</OptionPill>
+                    <OptionPill selected={seedMode === "fixed"} theme={theme} onClick={() => onConfigChange("seedMode", "fixed")}>固定种子</OptionPill>
+                </div>
+                {seedMode === "fixed" ? (
+                    <div className="space-y-1.5">
+                        <input
+                            type="number"
+                            min={0}
+                            max={4294967295}
+                            placeholder="输入种子数字"
+                            defaultValue={seedValue}
+                            key={`seed-${seedValue}`}
+                            className="h-9 w-full rounded-xl border bg-transparent px-3 text-sm outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                            style={{ borderColor: theme.node.stroke, color: theme.node.text }}
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onBlur={(event) => {
+                                const value = Math.max(0, Math.min(4294967295, Math.floor(Math.abs(Number(event.currentTarget.value)) || 0)));
+                                event.currentTarget.value = String(value);
+                                onConfigChange("seed", String(value));
+                            }}
+                            onKeyDown={(event) => {
+                                if (event.key === "Enter") event.currentTarget.blur();
+                            }}
+                        />
+                        <div className="text-xs opacity-75" style={{ color: theme.node.muted }}>同一种子会生成相同图片；留空时由网关自动取一个固定种子。</div>
+                    </div>
+                ) : (
+                    <div className="text-xs opacity-75" style={{ color: theme.node.muted }}>每次生成（包括多张）都会使用不同的随机种子。</div>
+                )}
+            </div>
         </div>
     );
 }

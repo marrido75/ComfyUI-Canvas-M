@@ -7,9 +7,13 @@ import type { CallScript } from "@infinite-canvas/shared/models";
  */
 const imageSource = String.raw`async function main(params) {
 const { model, prompt, images, options, apiKey, utils } = params;
-const { size, count } = options;
+const { size, count, seedMode, seed } = options;
 const fields = { model: model, prompt: prompt, n: count || 1, response_format: "b64_json" };
 if (size) fields.size = size;
+if (seedMode === "fixed") {
+    fields.seedMode = "fixed";
+    if (seed !== undefined && seed !== null && String(seed) !== "") fields.seed = String(seed);
+}
 
 let data;
 if (images.length) {
@@ -18,6 +22,8 @@ if (images.length) {
     form.set("prompt", prompt);
     form.set("n", String(count || 1));
     if (size) form.set("size", size);
+    form.set("seedMode", seedMode === "fixed" ? "fixed" : "random");
+    if (seedMode === "fixed" && seed !== undefined && seed !== null && String(seed) !== "") form.set("seed", String(seed));
     for (const image of images) {
         form.append("image[]", await utils.toBlob(image), "ref.png");
     }

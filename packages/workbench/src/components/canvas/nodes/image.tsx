@@ -16,6 +16,7 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { loadImagePreview, previewUrlFor, subscribeImagePreviews, getImagePreviewRevision } from "@workbench/services/image-storage";
 import { CanvasNodeBatchFrame } from "../canvas-node-batch-frame";
+import { GenerationProgress } from "../generation-progress";
 import { buildImageSlotCopy, buildImageSlotRemoval, buildImageSlotSelection } from "./image-transactions";
 
 type ImageSlot = NonNullable<NonNullable<ReadonlyCanvasNode["metadata"]>["images"]>[number];
@@ -68,6 +69,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke }}>
             <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />
             <span className="text-[10px] tracking-[0.2em]">生成中</span>
+            <GenerationProgress kind="image" color={theme.node.activeStroke} track={theme.node.stroke} textColor={theme.node.text} />
         </div>
     );
     else if (!isBatchRoot && node.metadata?.status === "error") content = (

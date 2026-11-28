@@ -110,14 +110,16 @@ export class ModelTasks {
                     }
                 }
                 const remote = record.remote!;
-                for (let attempt = 0; attempt < 120; attempt++) {
+                // H3 视频在 8GB 显卡上可能需要 5～15 分钟；网关自身最多等 20 分钟，
+                // 这里放宽到约 37 分钟，避免生成还没结束就被误标为「暂时无法取得结果」。
+                for (let attempt = 0; attempt < 900; attempt++) {
                     signal.throwIfAborted();
                     const result = await executeModel(this.storage, { action: "video-query", call: remote.call }, signal, onText, { taskId, remote });
                     if (typeof result === "object" && "collection" in result) {
                         await save({ status: "completed", result });
                         return;
                     }
-                    if (attempt < 119) await delay(2500, undefined, { signal });
+                    if (attempt < 899) await delay(2500, undefined, { signal });
                 }
                 await save({ status: "paused", code: "MODEL_TASK_PAUSED" });
             } catch (error) {

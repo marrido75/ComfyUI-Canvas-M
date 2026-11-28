@@ -74,6 +74,24 @@ const WORKFLOWS_USER_DIR = path.join(COMFY_DIR, "user", "default", "workflows");
 try { fs.mkdirSync(VIDEO_OUT_DIR, { recursive: true }); } catch {}
 // 视频任务表：id -> { status, created, file, error, meta }
 const videoTasks = new Map();
+// 网关重启后恢复已落盘的 MP4，避免画布查询原任务时报「任务不存在」。
+try {
+  for (const name of fs.readdirSync(VIDEO_OUT_DIR)) {
+    if (!/^vid_[a-z0-9]+_[a-z0-9]+/i.test(name)) continue;
+    const id = name.replace(/\.[^.]+$/, "");
+    if (videoTasks.has(id)) continue;
+    const file = path.join(VIDEO_OUT_DIR, name);
+    videoTasks.set(id, {
+      status: "completed",
+      created: Math.floor(fs.statSync(file).mtimeMs / 1000),
+      file, error: null,
+      meta: { model: VIDEO_MODEL_ID, restored: true },
+    });
+  }
+  if (videoTasks.size) console.log(`  [视频] 已从 video-outputs 恢复 ${videoTasks.size} 个历史任务`);
+} catch (e) {
+  console.log("  [视频] 历史任务恢复跳过:", e.message);
+}
 
 /* ----------------------------- 工具函数 ----------------------------- */
 function cors(res) {
@@ -225,7 +243,7 @@ function handleProgress(res) {
   const id = latestProgressId;
   const t = id ? progressTasks.get(id) : null;
   if (!t) {
-    return json(res, 200, { status: "idle", step: 0, total: 0, percentage: 0, elapsed: 0, promptId: null });
+    return json(res, 200, { status: "idle", step: 0, total: 0, percentage: 0, elapsed: 0, promptId: null, kind: null });
   }
   const elapsed = Math.round(((t.updatedAt || t.startedAt) - (t.startedAt || Date.now())) / 100) / 10;
   json(res, 200, {
@@ -235,6 +253,7 @@ function handleProgress(res) {
     percentage: t.percentage || 0,
     elapsed, // 秒
     promptId: id,
+    kind: t.kind || "image",
   });
 }
 
@@ -333,7 +352,7 @@ async function runWorkflow(wf) {
   if (!promptId) throw new Error("ComfyUI 未返回 prompt_id: " + JSON.stringify(result).slice(0, 500));
   console.log(`  [${promptId}] 任务已提交`);
   // 注册进度追踪
-  progressTasks.set(promptId, { status: "queued", step: 0, total: 0, percentage: 0, startedAt: Date.now(), updatedAt: Date.now() });
+  progressTasks.set(promptId, { status: "queued", step: 0, total: 0, percentage: 0, kind: "image", startedAt: Date.now(), updatedAt: Date.now() });
   latestProgressId = promptId;
 
   // 轮询 history，等结果
@@ -641,6 +660,11 @@ async function runVideoWorkflow(wf, taskId) {
   const promptId = result.prompt_id;
   if (!promptId) throw new Error("ComfyUI 未返回 prompt_id");
   console.log(`  [视频 ${taskId}] ComfyUI prompt=${promptId} 已提交`);
+  // 注册进度追踪：视频同样走 /v1/images/progress，让画布进度条显示真实采样进度
+  progressTasks.set(promptId, { status: "queued", step: 0, total: 0, percentage: 0, kind: "video", startedAt: Date.now(), updatedAt: Date.now() });
+  latestProgressId = promptId;
+  const owner = videoTasks.get(taskId);
+  if (owner) owner.promptId = promptId;
 
   // 轮询 history，视频生成较慢，放宽到 20 分钟
   const deadline = Date.now() + 20 * 60000;
@@ -805,12 +829,15 @@ async function handleVideoUpscale(req, res) {
 function handleVideoStatus(res, taskId) {
   const task = videoTasks.get(taskId);
   if (!task) return json(res, 404, { error: { message: "任务不存在", code: "task_not_found" } });
+  const pg = task.promptId ? progressTasks.get(task.promptId) : null;
   const out = {
     id: taskId,
     status: task.status,
     created: task.created,
     model: task.meta?.model || VIDEO_MODEL_ID,
-    progress: task.status === "completed" ? 100 : task.status === "in_progress" ? 50 : 0,
+    progress: task.status === "completed" ? 100 : task.status === "failed" ? 0 : Math.min(99, pg?.percentage || 0),
+    step: pg?.step || 0,
+    total: pg?.total || 0,
   };
   if (task.status === "completed") {
     out.video_url = `/v1/videos/${taskId}/content`;

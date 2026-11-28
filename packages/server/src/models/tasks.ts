@@ -154,6 +154,15 @@ export class ModelTasks {
         this.observers.set(taskId, observers);
         observers.add(wake);
         signal.addEventListener("abort", wake, { once: true });
+        // 兜底：save() 的 observer 唤醒在控制台重启、写入竞态或跨进程时会丢失，
+        // 长轮询会一直挂起直到客户端超时/刷新。定期直接读磁盘快照，发现 revision
+        // 变化或终态就自行唤醒，保证通知一定送达（服务端定时器不受浏览器节流影响）。
+        const fallback = setInterval(() => {
+            void this.storage.read<TaskRecord>("task", taskId).then((row) => {
+                const snapshot = row?.value?.snapshot;
+                if (snapshot && (snapshot.status !== "running" || snapshot.revision !== after)) wake();
+            }).catch(() => { /* 磁盘瞬断交给下一轮 */ });
+        }, 1500);
         try {
             signal.throwIfAborted();
             const row = await this.storage.read<TaskRecord>("task", taskId);
@@ -166,6 +175,7 @@ export class ModelTasks {
             if (this.writeFailures.has(taskId)) throw new ModelExecutionError("MODEL_UNAVAILABLE");
             return (await this.storage.read<TaskRecord>("task", taskId))!.value!.snapshot;
         } finally {
+            clearInterval(fallback);
             observers.delete(wake);
             if (!observers.size) this.observers.delete(taskId);
             signal.removeEventListener("abort", wake);

@@ -29,7 +29,7 @@ async function readTaskResponse(url: string, init: RequestInit): Promise<ModelTa
     });
 }
 
-type TaskWatcher = { taskId: string; revision: string; resolve: (task: ModelTask) => void; reject: (reason: unknown) => void };
+type TaskWatcher = { taskId: string; revision: string; settle: (task: ModelTask) => void; reject: (reason: unknown) => void };
 const watchers = new Set<TaskWatcher>();
 let polling: AbortController | undefined;
 
@@ -56,7 +56,7 @@ async function pollChanges() {
                 body: JSON.stringify(batch.map(({ taskId, revision }) => ({ taskId, revision }))),
             });
             for (const item of batch) {
-                if (item.taskId === snapshot.taskId && watchers.delete(item)) item.resolve(snapshot);
+                if (item.taskId === snapshot.taskId && watchers.delete(item)) item.settle(snapshot);
             }
         } catch (error) {
             if (!controller.signal.aborted) {
@@ -76,24 +76,30 @@ async function pollChanges() {
 async function waitForChange(task: ModelTask, signal?: AbortSignal) {
     signal?.throwIfAborted();
     const { promise, resolve, reject } = Promise.withResolvers<ModelTask>();
-    const watcher = { taskId: task.taskId, revision: task.revision, resolve, reject };
-    watchers.add(watcher);
     let settled = false;
     const settle = (next: ModelTask) => {
         if (settled) return;
         settled = true;
         resolve(next);
     };
+    const fail = (reason: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(reason);
+    };
+    const watcher: TaskWatcher = { taskId: task.taskId, revision: task.revision, settle, reject: fail };
+    watchers.add(watcher);
     const abort = () => {
         watchers.delete(watcher);
-        settled = true;
-        reject(signal?.reason);
+        fail(signal?.reason);
         polling?.abort();
     };
     signal?.addEventListener("abort", abort, { once: true });
     void pollChanges();
     // 兜底轮询：控制台/服务重启会丢掉服务端的 observer 唤醒，长轮询可能永远等不到通知。
     // 定期主动读一次任务快照，发现 revision 变化或终态就自行结束等待，避免画布一直转圈。
+    // 与服务端 read() 的磁盘兜底（1.5s）保持一致；浏览器后台节流可能拖慢本定时器，
+    // 但服务端兜底不依赖浏览器，长轮询自身会先一步返回。
     const timer = setInterval(async () => {
         if (settled || signal?.aborted) return;
         try {
@@ -105,7 +111,7 @@ async function waitForChange(task: ModelTask, signal?: AbortSignal) {
         } catch {
             // 读取失败不影响下一轮，也不判定任务失败（服务可能正在重启）。
         }
-    }, 3000);
+    }, 1500);
     try { return await promise; } finally { clearInterval(timer); signal?.removeEventListener("abort", abort); }
 }
 

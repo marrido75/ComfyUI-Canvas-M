@@ -31,9 +31,9 @@ export function CanvasNodeAngleDialog({ nodeId, scope, dataUrl, loadingPreview, 
     const update = <Key extends keyof ImageAngleParams>(key: Key, value: ImageAngleParams[Key]) => setParams((current) => ({ ...current, [key]: value }));
     const confirm = async () => {
         setSubmitting(true);
-        try { await hostActions.nodeGenerateImageAngle({ nodeId, params }, scope.signal); onClose(); }
-        catch (error) { if (!scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }
-        finally { if (!scope.signal.aborted) setSubmitting(false); }
+        try { await hostActions.nodeGenerateImageAngle({ nodeId, params }); onClose(); }
+        catch (error) { toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }
+        finally { setSubmitting(false); }
     };
 
     return (

@@ -213,7 +213,8 @@ export function CanvasNodeMaskEditDialog({ nodeId, scope, dataUrl, loadingPrevie
         try {
             scope.signal.throwIfAborted();
             if (!canvasHasPaint(canvas)) return setError("请先涂抹局部区域");
-            await hostActions.nodeEditImageMask({ nodeId, prompt, maskDataUrl: buildMaskOverlay(element, canvas), generate }, scope.signal);
+            // 不传 scope.signal：避免关闭对话框/切换面板时级联取消后台生成任务，导致结果不回填。
+            await hostActions.nodeEditImageMask({ nodeId, prompt, maskDataUrl: buildMaskOverlay(element, canvas), generate });
             onClose();
         } catch (error) {
             if (!scope.signal.aborted) { console.error("[canvas] image mask editor", nodeId, error); setError(getPluginErrorMessage(error)); }

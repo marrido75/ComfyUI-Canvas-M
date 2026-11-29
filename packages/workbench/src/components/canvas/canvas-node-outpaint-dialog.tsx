@@ -120,13 +120,17 @@ export function CanvasNodeOutpaintDialog({ nodeId, scope, dataUrl, image, loadin
 
     const confirm = async () => {
         setSubmitting(true);
+        const params = { left, right, top, bottom, prompt: prompt.trim() };
         try {
-            await hostActions.nodeOutpaintImage({ nodeId, params: { left, right, top, bottom, prompt: prompt.trim() } }, scope.signal);
+            // 不把对话框的 scope.signal 传给生成任务：对话框关闭/节点面板切换会 abort scope，
+            // 级联取消后台生成任务，导致服务端已完成但画布一直「生成中」转圈、结果不回填。
+            // 生成任务只受 session.signal（项目生命周期）与节点本身约束。
+            await hostActions.nodeOutpaintImage({ nodeId, params });
             onClose();
         } catch (error) {
-            if (!scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
+            toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
         } finally {
-            if (!scope.signal.aborted) setSubmitting(false);
+            setSubmitting(false);
         }
     };
 

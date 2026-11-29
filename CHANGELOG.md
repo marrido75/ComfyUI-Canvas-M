@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v1.0.0-m20 - 2026-11-29
+
++ [修复] 扩图（及局部编辑、多角度生成）点「开始」后对话框自动关闭、结果节点却一直「生成中」转圈不回填。服务端任务其实已完成、网关也返回了图片，问题在前端信号与监听误判。
++ [根因1] 对话框把自身的 `scope.signal` 作为第二参数传给 host action；而对话框关闭 / 打开结果节点面板 / UI 状态切换都会 abort 该 scope，级联取消后台生成任务，`tasks.wait()` 抛 AbortError，结果永不回填，且 catch 里因 `scope.signal.aborted` 静默吞错，表现为无报错地一直转圈。修复：三个对话框（扩图/蒙版/多角度）不再传 `scope.signal`，生成任务只受项目生命周期约束；错误照常提示。
++ [根因2] `image-edit-generation.ts` 的 `document.committed` 监听判定过宽——任何非 `transact` 操作（undo/redo 等）都会把 `targetLost` 置位并永久生效，导致生成被误取消、子节点从文档丢失。修复：改为仅在 `transact` 且明确删除本次子节点/源节点时才取消，与视频放大的判定一致；`checkNodes` 的 childLost 改为局部判断。
++ [验证] workbench 包 tsc 无新增错误；`pnpm build:cli` 成功（20s）；bundle 中确认扩图调用已去掉第二信号参数、历史监听条件已收紧。三服务 HTTP 200。本次为纯前端改动，Ctrl+F5 强刷画布生效，无需重启服务。
+
 ## v1.0.0-m19 - 2026-11-29
 
 + [恢复] 画布节点「配置快捷工具」中缺失的两个定制功能：**扩图**和**视频 2x 放大**。这两项在旧版有、M 版重构时前端整条链路未移植（网关后端 `/v1/images/outpaint`、`/v1/videos/upscale` 与工作流一直保留完好）。

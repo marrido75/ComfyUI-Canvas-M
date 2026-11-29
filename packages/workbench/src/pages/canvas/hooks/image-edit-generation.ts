@@ -76,23 +76,24 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         let created = false;
         let started = false;
         let canceled = false;
-        let targetLost = false;
         let resultAccepted = false;
         const revision = session.getSnapshot().revision;
         const checkNodes = () => {
             if (signal.aborted) return;
             try {
                 const current = source(nodeId, context);
-                targetLost = created && session.getSnapshot().nodes.find((item) => item.id === childId)?.type !== CanvasNodeType.Image;
-                if (targetLost || current.node.type !== node.type || current.resource.contributionId !== resource.contributionId || current.resource.storageKey !== resource.storageKey || current.resource.url !== resource.url) controller.abort(new PluginError("PLUGIN_NOT_FOUND"));
+                // 只在子节点确实已从文档移除/类型变化时取消，且不放宽到任何文档变化。
+                const childLost = created && session.getSnapshot().nodes.find((item) => item.id === childId)?.type !== CanvasNodeType.Image;
+                if (childLost || current.node.type !== node.type || current.resource.contributionId !== resource.contributionId || current.resource.storageKey !== resource.storageKey || current.resource.url !== resource.url) controller.abort(new PluginError("PLUGIN_NOT_FOUND"));
             } catch (error) { controller.abort(error); }
         };
         const unsubscribe = session.subscribe(checkNodes);
         const unsubscribeRegistry = pluginRegistry.subscribeAll(checkNodes);
+        // 只有「明确删除了本次子节点/源节点」才取消任务。原判定把任何非 transact
+        // （undo/redo 等）都当成目标丢失，且 targetLost 一旦置位永久生效，导致生成被
+        // 误取消、服务端已完成但画布一直转圈。与视频放大的判定保持一致。
         const unsubscribeHistory = session.on("document.committed", (event) => {
-            if (event.revision <= revision) return;
-            if (event.operation !== "transact" || event.removedNodeIds?.includes(childId)) targetLost = true;
-            if (targetLost || event.removedNodeIds?.includes(nodeId)) controller.abort(new PluginError("PLUGIN_INACTIVE"));
+            if (event.revision > revision && event.operation === "transact" && (event.removedNodeIds?.includes(childId) || event.removedNodeIds?.includes(nodeId))) controller.abort(new PluginError("PLUGIN_INACTIVE"));
         });
         try {
             let generationMetadata: ReturnType<typeof buildImageGenerationMetadata> | undefined;
@@ -154,7 +155,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             const current = started && generation.finishGenerationRequest(childId, controller);
             if (current) {
                 generation.setRunningNodeId((value) => value === childId ? null : value);
-                if (canceled && !targetLost && !session.signal.aborted) {
+                if (canceled && !session.signal.aborted) {
                     const pending = session.getSnapshot().nodes.find((item) => item.id === childId);
                     if (pending?.metadata?.status === "loading" && !pending.metadata.tasks?.length) session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "idle", errorDetails: undefined } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
                 }

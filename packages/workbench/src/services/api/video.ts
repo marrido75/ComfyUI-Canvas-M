@@ -66,6 +66,27 @@ export async function createVideoGenerationTask(config: AiConfig, prompt: string
     return "id" in result ? { ...identity, id: result.id } : { ...identity, id: nanoid(), result: result.result };
 }
 
+/** 视频 2x 放大：把已有视频作为输入，走网关 /videos/upscale（RelayVSR），返回放大结果。 */
+export async function requestVideoUpscale(config: AiConfig, video: { url?: string; storageKey?: string; dataUrl?: string }, options?: VideoMediaOptions): Promise<VideoGenerationResult> {
+    return waitForVideoGenerationTask(config, await createVideoUpscaleTask(config, video, options), options);
+}
+
+/** 创建视频放大任务（mode=upscale，视频文件通过 videos 传给调用脚本）。 */
+export async function createVideoUpscaleTask(config: AiConfig, video: { url?: string; storageKey?: string; dataUrl?: string }, options?: VideoMediaOptions): Promise<VideoGenerationTask> {
+    await Promise.all([callScriptsReady, channelWrites.flush()]);
+    const model = config.model || config.videoModel;
+    const requestConfig = resolveModelRequestConfig(config, model);
+    const result = await models.createVideoTask({
+        call: requestConfig,
+        prompt: "视频 2x 放大",
+        images: [],
+        videos: [{ url: video.url || video.dataUrl || "", storageKey: video.storageKey }],
+        options: { seconds: "3", size: "864x480", resolution: "1K", ratio: "16:9", generateAudio: false, watermark: false, mode: "upscale" },
+    }, options);
+    const identity = { model: encodeGroupModel(requestConfig.groupId, requestConfig.model), scriptId: requestConfig.scriptId, script: requestConfig.script };
+    return "id" in result ? { ...identity, id: result.id } : { ...identity, id: nanoid(), result: result.result };
+}
+
 export async function waitForLocalVideo(taskId: string, options?: ModelRequestOptions & { resume?: boolean }): Promise<VideoGenerationResult> {
     const snapshot = await models.tasks!.wait(taskId, { signal: options?.signal, target: options?.target, resume: options?.resume, onTerminalFailure: options?.onTerminal });
     const asset = snapshot.result as ModelAsset;

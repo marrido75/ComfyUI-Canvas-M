@@ -16,13 +16,14 @@ import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { emitPluginEvent } from "@workbench/lib/plugins/runtime";
+import { executeCommand } from "@workbench/lib/plugins/commands";
 import { getNodeDefinition, getNodeSpec, readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
 import { useCanvasTasks } from "../use-canvas-tasks";
 import { models } from "@workbench/services/api/models/runtime";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench/services/api/image";
 import { requestAudioGeneration } from "@workbench/services/api/audio";
-import { createVideoGenerationTask, isVideoTaskFailed, resolveGeneratedVideo, videoChannelFingerprint, waitForVideoGenerationTask } from "@workbench/services/api/video";
+import { createVideoGenerationTask, isVideoTaskFailed, requestVideoUpscale, resolveGeneratedVideo, videoChannelFingerprint, waitForVideoGenerationTask } from "@workbench/services/api/video";
 import type { UploadedFile } from "@workbench/services/file-storage";
 import { useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { useAssetStore } from "@workbench/stores/use-asset-store";
@@ -891,8 +892,80 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         [addAsset],
     );
 
-    const handlers = useRef({ handleGenerateNode, handleRetryNode, generateImageFromTextNode, saveNodeAsset, stopGenerationByRunningId, pollVideoNodeTask, effectiveConfig });
-    useLayoutEffect(() => { handlers.current = { handleGenerateNode, handleRetryNode, generateImageFromTextNode, saveNodeAsset, stopGenerationByRunningId, pollVideoNodeTask, effectiveConfig }; });
+    /** 视频 2x 放大：创建视频子节点，把源视频交给网关 RelayVSR 任务，完成后回填。 */
+    const upscaleVideo2xNode = useCallback(async (nodeId: string, context: CommandContext) => {
+        context.signal.throwIfAborted();
+        if (session.signal.aborted || context.canvas?.projectId !== session.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
+        const sourceNode = context.canvas!.getNodes().find((item) => item.id === nodeId);
+        if (!sourceNode || sourceNode.type !== CanvasNodeType.Video) throw new PluginError("PLUGIN_NOT_FOUND");
+        const resource = readNodeResource(sourceNode, "execute", context.scope);
+        if (resource?.kind !== "video" || !(resource.storageKey || resource.url)) throw new PluginError("PLUGIN_NOT_FOUND");
+        resource.signal.throwIfAborted();
+
+        const config = handlers.current.effectiveConfig;
+        if (!models.tasks && !useConfigStore.getState().isAiConfigReady(config, config.model || config.videoModel)) {
+            useConfigStore.getState().openConfigDialog(true, "builtin:channels", config.model || config.videoModel);
+            throw new ModelExecutionError("MODEL_CONFIG_MISSING");
+        }
+
+        const childId = nanoid();
+        const estSize = fitNodeSize(sourceNode.width * 2, sourceNode.height * 2, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
+        const child: CanvasNodeData = {
+            id: childId, type: CanvasNodeType.Video,
+            title: `${sourceNode.title || "视频"} · 2x`,
+            position: { x: sourceNode.position.x + sourceNode.width + 96, y: sourceNode.position.y },
+            width: estSize.width, height: estSize.height,
+            metadata: { prompt: sourceNode.metadata?.prompt, status: NODE_STATUS_LOADING, model: "video-relayvsr-x2", videoMode: "upscale" },
+        };
+        const controller = startGenerationRequest(childId, nodeId, childId, new AbortController(), context.signal);
+        const { signal } = controller;
+        let created = false;
+        let resultAccepted = false;
+        let canceled = false;
+        const revision = session.getSnapshot().revision;
+        const check = () => {
+            if (signal.aborted) return;
+            const current = session.getSnapshot().nodes.find((item) => item.id === childId);
+            if (current?.type !== CanvasNodeType.Video) controller.abort(new PluginError("PLUGIN_NOT_FOUND"));
+        };
+        const unsubscribe = session.subscribe(check);
+        const unsubscribeHistory = session.on("document.committed", (event) => {
+            if (event.revision > revision && event.operation === "transact" && event.removedNodeIds?.includes(childId)) controller.abort(new PluginError("PLUGIN_INACTIVE"));
+        });
+        try {
+            signal.throwIfAborted();
+            commitHostTransaction(context.canvas!, [
+                { type: "add_node" as const, node: child },
+                { type: "connect_nodes" as const, connection: { id: nanoid(), fromNodeId: nodeId, toNodeId: childId } },
+            ], { selection: { nodeIds: [childId], connectionId: null } });
+            created = true;
+            setRunningNodeId(childId);
+            await executeCommand(nodeOpenPanel, { nodeId: childId }, { scope: context.scope, signal, session });
+            signal.throwIfAborted();
+            const options = task.options(childId, nodeId, signal);
+            const result = await requestVideoUpscale(config, { url: resource.url, storageKey: resource.storageKey }, options);
+            signal.throwIfAborted();
+            await session.commitMediaResult(await resolveGeneratedVideo(result, signal), signal, (video) => applyResult(childId, "video", signal, (nodes) => nodes.map((item) =>
+                item.id === childId && item.type === CanvasNodeType.Video ? applyGeneratedVideo(item, video, { prompt: sourceNode.metadata?.prompt, model: "video-relayvsr-x2" }) : item), options.taskId), mediaReceipt(childId, signal, options.taskId, () => { resultAccepted = true; }));
+            toast.success("视频 2x 放大完成", workbenchMessageOptions.success);
+        } catch (error) {
+            console.error("[canvas] video upscale", nodeId, childId, error);
+            canceled = signal.aborted || isGenerationCanceled(error);
+            if (created && !resultAccepted && !canceled && !session.signal.aborted) {
+                const errorDetails = error instanceof ModelExecutionError ? error.message : getPluginErrorMessage(error);
+                session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
+            }
+            throw error;
+        } finally {
+            unsubscribe();
+            unsubscribeHistory();
+            if (finishGenerationRequest(childId, controller)) setRunningNodeId((value) => value === childId ? null : value);
+        }
+        return context.canvas!.getSnapshot();
+    }, [session, projectId, startGenerationRequest, task.options, mediaReceipt, applyResult, finishGenerationRequest]);
+
+    const handlers = useRef({ handleGenerateNode, handleRetryNode, generateImageFromTextNode, saveNodeAsset, stopGenerationByRunningId, pollVideoNodeTask, upscaleVideo2xNode, effectiveConfig });
+    useLayoutEffect(() => { handlers.current = { handleGenerateNode, handleRetryNode, generateImageFromTextNode, saveNodeAsset, stopGenerationByRunningId, pollVideoNodeTask, upscaleVideo2xNode, effectiveConfig }; });
     useLayoutEffect(() => {
         const getNode = (nodeId: string, context: CommandContext) => {
             context.signal.throwIfAborted();
@@ -931,6 +1004,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             ...createImageEditCommands({ session, getConfig: () => handlers.current.effectiveConfig, startGenerationRequest, finishGenerationRequest, task, applyImageResult, setRunningNodeId }),
             nodeCreateImageFromText: ({ nodeId }, context) => handlers.current.generateImageFromTextNode(getNode(nodeId, context), context),
             nodeSaveAsset: ({ nodeId }, context) => handlers.current.saveNodeAsset(getNode(nodeId, context), context),
+            nodeUpscaleVideo2x: ({ nodeId }, context) => handlers.current.upscaleVideo2xNode(nodeId, context),
             nodeSelectReferences: ({ nodeId }, context) => {
                 getNode(nodeId, context);
                 context.canvas!.setSelection({ nodeIds: [nodeId], connectionId: null });

@@ -87,6 +87,31 @@ export async function requestGeneration(config: AiConfig, prompt: string, option
     return result.map((dataUrl) => ({ id: nanoid(), dataUrl }));
 }
 
+/** 扩图：向网关 /images/outpaint 提交源图与四边扩展像素（Qwen Image 2.1 外补画板） */
+export async function requestOutpaint(
+    config: AiConfig,
+    reference: ReferenceImage,
+    params: { left: number; right: number; top: number; bottom: number; prompt?: string },
+    options?: ModelRequestOptions,
+) {
+    await Promise.all([callScriptsReady, channelWrites.flush()]);
+    const requestConfig = resolveModelRequestConfig(config, config.model || config.imageModel);
+    const dimensions = parseImageDimensions(config.size);
+    const result = await models.generateImages({
+        call: requestConfig,
+        prompt: params.prompt || "自然延展画面背景",
+        images: [{ url: reference.url || reference.dataUrl, storageKey: reference.storageKey }],
+        options: {
+            count: 1,
+            size: dimensions ? `${dimensions.width}x${dimensions.height}` : undefined,
+            seedMode: config.seedMode || "random",
+            seed: config.seed || "",
+            outpaint: { left: params.left, right: params.right, top: params.top, bottom: params.bottom, unit: "像素", prompt: params.prompt || "" },
+        },
+    }, options);
+    return result.map((dataUrl) => ({ id: nanoid(), dataUrl }));
+}
+
 export async function requestImageQuestion(config: AiConfig, messages: AiTextMessage[], onDelta: (text: string) => void, options?: ModelRequestOptions) {
     await Promise.all([callScriptsReady, channelWrites.flush()]);
     const requestConfig = resolveModelRequestConfig(config, config.model || config.textModel);

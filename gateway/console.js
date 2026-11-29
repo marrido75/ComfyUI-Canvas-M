@@ -250,7 +250,24 @@ async function restoreCustomConfig(quiet = false) {
     // 先检查脚本是否还在，避免每次都写（浏览器已正确注册时不动它）
     const current = await fetch(`http://127.0.0.1:${CANVAS_PORT}/api/storage/scripts/state`).then((r) => r.json()).catch(() => null);
     const currentScripts = current?.value?.state?.pluginScripts ?? [];
-    const scriptsMissing = !currentScripts.some((s) => s.id === "comfyui-image") || !currentScripts.some((s) => s.id === "comfyui-video");
+
+    // 读取插件源码，提取最新的脚本内容（扩图/视频放大等功能升级后需要主动刷新已存脚本）
+    const srcFile = path.join(ROOT, "plugins", "comfyui-canvas", "src", "call-scripts.ts");
+    const source = fs.readFileSync(srcFile, "utf8");
+    const extract = (name) => {
+      const marker = `const ${name} = String.raw\``;
+      const start = source.indexOf(marker);
+      if (start < 0) throw new Error(`未找到脚本 ${name}`);
+      const bodyStart = start + marker.length;
+      const end = source.indexOf("`;", bodyStart);
+      if (end < 0) throw new Error(`脚本 ${name} 未闭合`);
+      return source.slice(bodyStart, end);
+    };
+    const expected = { "comfyui-image": extract("imageSource"), "comfyui-video": extract("videoSource") };
+    const scriptsMissing = Object.entries(expected).some(([id, src]) => {
+      const live = currentScripts.find((s) => s.id === id);
+      return !live || live.source !== src;
+    });
 
     // 浏览器会把模型的调用方式重置成内置脚本（如 video-minimax-h3 -> openai-video），
     // 导致设置页里每次都要重新选。这里逐个比对 setup-channel.json 的预期绑定。
@@ -278,17 +295,6 @@ async function restoreCustomConfig(quiet = false) {
 
     const changed = [];
     if (scriptsMissing) {
-      const srcFile = path.join(ROOT, "plugins", "comfyui-canvas", "src", "call-scripts.ts");
-      const source = fs.readFileSync(srcFile, "utf8");
-      const extract = (name) => {
-        const marker = `const ${name} = String.raw\``;
-        const start = source.indexOf(marker);
-        if (start < 0) throw new Error(`未找到脚本 ${name}`);
-        const bodyStart = start + marker.length;
-        const end = source.indexOf("`;", bodyStart);
-        if (end < 0) throw new Error(`脚本 ${name} 未闭合`);
-        return source.slice(bodyStart, end);
-      };
       const scripts = [
         {
           id: "comfyui-image",

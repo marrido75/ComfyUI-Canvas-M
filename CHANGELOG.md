@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## v1.0.0-m19 - 2026-11-29
+
++ [恢复] 画布节点「配置快捷工具」中缺失的两个定制功能：**扩图**和**视频 2x 放大**。这两项在旧版有、M 版重构时前端整条链路未移植（网关后端 `/v1/images/outpaint`、`/v1/videos/upscale` 与工作流一直保留完好）。
++ [扩图] 工具栏新增「扩图」按钮（`builtin-image-tools.tsx`，图标 StretchHorizontal，位于局部编辑与裁剪之间）。移植旧版 `canvas-node-outpaint-dialog.tsx`：在预览上拖拽四条蓝边调整左/右/上/下扩展像素（按 8px 吸附保证 latent 对齐），或用数字输入；可填扩展区域描述。UI 适配为 M 版的 `CanvasDialog` + plugin-sdk `Button`/`Textarea`。
++ [扩图] 打通生成链路：`ImageModelRequest.options` 增加 `outpaint` 参数；调用脚本 `comfyui-image` 检测到 `outpaint` 时改走网关 `/v1/images/outpaint`（Qwen Image 2.1 外补画板 + 扩图 LoRA）；新增 `requestOutpaint()`；`image-edit-generation.ts` 的 `run` 支持 OutpaintInput，创建「扩图结果」子节点、走网关并按扩展后尺寸回填。新增 host action `nodeOutpaintImage`。
++ [视频放大] 视频节点工具栏新增「2x放大」按钮（`builtin-media-tools.tsx`）。调用脚本 `comfyui-video` 增加 `videos/upscale` 分支：mode=upscale 时把源视频 POST 到网关 `/v1/videos/upscale`（RelayVSR），复用现有 taskId 查询/下载分支。新增 `requestVideoUpscale()`/`createVideoUpscaleTask()` 与 host action `nodeUpscaleVideo2x`；创建 `视频 · 2x` 子节点、提交任务、完成回填。`VideoModelRequest.options.mode` 增加 `"upscale"`。
++ [脚本升级] `console.js` 配置守护从只检查脚本「是否存在」升级为逐字比对 `source` 内容——以后调用脚本功能升级后，启动/后台守护会自动把新版本写回浏览器存储，不再因脚本 ID 未变而一直用旧脚本。本次已通过 API 主动写回新脚本使其立即生效。
++ [验证] 内置与插件两处调用脚本语法校验通过且内容一致；shared/model-runtime/plugin/workbench 四个包 tsc 检查无新增错误；`pnpm build:cli` 成功（27s），bundle 中确认「扩图结果/2x放大/向左右上下扩展画面」等新逻辑；插件 `client.js` 已重建并同步到 `data/plugins/`。
+
 ## v1.0.0-m18 - 2026-11-29
 
 + [修复] 批量生成（如一次 3 张）时只出 1 张、其余卡片永远停在「生成中 / 1/1 步 100%」的假卡死。根因在画布前端 `applyResult`：它先用 `getSnapshot()` 读一次快照、算出整份新 nodes 再写回；批量 3 张是并发回填，最后完成的那张基于旧快照写回，把先完成的 2 张 slot 状态覆盖回 loading。服务端 3 个任务其实全部 `completed` 且都有结果（ evidenced by `data/private/task/*.json`），纯粹是前端并发覆盖。

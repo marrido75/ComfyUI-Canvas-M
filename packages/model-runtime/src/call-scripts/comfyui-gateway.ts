@@ -7,7 +7,7 @@ import type { CallScript } from "@infinite-canvas/shared/models";
  */
 const imageSource = String.raw`async function main(params) {
 const { model, prompt, images, options, apiKey, utils, canvasTaskId } = params;
-const { size, count, seedMode, seed } = options;
+const { size, count, seedMode, seed, outpaint } = options;
 const fields = { model: model, prompt: prompt, n: count || 1, response_format: "b64_json" };
 if (size) fields.size = size;
 if (canvasTaskId) fields.taskId = canvasTaskId;
@@ -17,7 +17,32 @@ if (seedMode === "fixed") {
 }
 
 let data;
-if (images.length) {
+if (outpaint && images.length) {
+    // 扩图：走网关专用 /images/outpaint 端点（Qwen Image 2.1 外补画板）
+    const form = new FormData();
+    form.set("model", model);
+    form.set("left", String(outpaint.left));
+    form.set("right", String(outpaint.right));
+    form.set("top", String(outpaint.top));
+    form.set("bottom", String(outpaint.bottom));
+    form.set("unit", outpaint.unit || "像素");
+    form.set("prompt", prompt);
+    form.set("n", String(count || 1));
+    form.set("response_format", "b64_json");
+    if (canvasTaskId) form.set("taskId", canvasTaskId);
+    form.set("seedMode", seedMode === "fixed" ? "fixed" : "random");
+    if (seedMode === "fixed" && seed !== undefined && seed !== null && String(seed) !== "") form.set("seed", String(seed));
+    for (const image of images) {
+        form.append("image[]", await utils.toBlob(image), "ref.png");
+    }
+    data = await utils.request({
+        method: "post",
+        url: utils.http.url("/images/outpaint"),
+        headers: { Authorization: "Bearer " + apiKey },
+        data: form,
+        timeout: 600000,
+    });
+} else if (images.length) {
     const form = new FormData();
     form.set("model", model);
     form.set("prompt", prompt);
@@ -53,7 +78,7 @@ return data.data || data.images || data.results;
 }`;
 
 const videoSource = String.raw`async function main(params) {
-const { model, prompt, images, taskId, canvasTaskId, options, apiKey, utils } = params;
+const { model, prompt, images, videos, taskId, canvasTaskId, options, apiKey, utils } = params;
 
 function unwrap(payload) {
     if (payload.error) {
@@ -77,6 +102,22 @@ if (taskId) {
         return { status: "completed", result: blob };
     }
     return { status: "pending" };
+}
+
+if (options.mode === "upscale" && videos && videos.length) {
+    // 视频 2x 放大：上传已有视频到网关 /videos/upscale，复用上面的 taskId 查询分支
+    const upForm = new FormData();
+    upForm.append("video", await utils.toBlob(videos[0]), "source.mp4");
+    if (canvasTaskId) upForm.set("taskId", canvasTaskId);
+    const upCreated = unwrap(await utils.request({
+        method: "post",
+        url: utils.http.url("/videos/upscale"),
+        headers: { Authorization: "Bearer " + apiKey },
+        data: upForm,
+        timeout: 600000,
+    }));
+    if (!upCreated.id) throw new Error("ComfyUI 网关放大未返回任务 id");
+    return { id: upCreated.id };
 }
 
 const form = new FormData();

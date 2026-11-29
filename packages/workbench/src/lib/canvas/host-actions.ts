@@ -16,13 +16,15 @@ export type HostActionMap = {
     nodeCopyPrompt: [Nodes, void];
     nodeCreateImageReversePrompt: [Nodes, CanvasSnapshot];
     nodeSetImageFreeResize: [Nodes & { freeResize: boolean }, CanvasSnapshot];
-    nodeOpenImageEditor: [Nodes & { tool: "crop" | "split" | "upscale" | "angle" | "mask" }, void];
+    nodeOpenImageEditor: [Nodes & { tool: "crop" | "split" | "upscale" | "angle" | "mask" | "outpaint" }, void];
     nodeCropImage: [Nodes & { crop: ImageCropRect }, CanvasSnapshot];
     nodeSplitImage: [Nodes & { params: ImageSplitParams }, CanvasSnapshot];
     nodeUpscaleImage: [Nodes & { params: ImageUpscaleParams }, CanvasSnapshot];
     nodeGenerateImageAngle: [Nodes & { params: ImageAngleParams }, CanvasSnapshot];
     nodeEditImageMask: [Nodes & { prompt: string; maskDataUrl: string; generate: boolean }, CanvasSnapshot];
+    nodeOutpaintImage: [Nodes & { params: { left: number; right: number; top: number; bottom: number; prompt: string } }, CanvasSnapshot];
     nodeCaptureVideoFrame: [Nodes & ({ position: "first" | "last" } | { position: "current"; currentTime: number }), CanvasSnapshot];
+    nodeUpscaleVideo2x: [Nodes, CanvasSnapshot];
     nodeOpenInfo: [Nodes, void];
     canvasCopyToClipboard: [{ nodeIds: string[] }, void];
     canvasPasteFromClipboard: [{ position: Position }, CanvasSnapshot];

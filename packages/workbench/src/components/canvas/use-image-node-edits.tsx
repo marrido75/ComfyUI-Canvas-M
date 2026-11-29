@@ -11,6 +11,7 @@ import { CanvasNodeType, type CanvasNodeData } from "@infinite-canvas/shared/can
 import { CanvasNodeAngleDialog } from "@workbench/components/canvas/canvas-node-angle-dialog";
 import { CanvasNodeCropDialog } from "@workbench/components/canvas/canvas-node-crop-dialog";
 import { CanvasNodeMaskEditDialog } from "@workbench/components/canvas/canvas-node-mask-edit-dialog";
+import { CanvasNodeOutpaintDialog } from "@workbench/components/canvas/canvas-node-outpaint-dialog";
 import { CanvasNodeSplitDialog } from "@workbench/components/canvas/canvas-node-split-dialog";
 import { CanvasNodeUpscaleDialog } from "@workbench/components/canvas/canvas-node-upscale-dialog";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
@@ -26,7 +27,7 @@ import { executeCommand } from "@workbench/lib/plugins/commands";
 import { CANVAS_IMAGE_PREVIEW_MAX_EDGE, createImageThumbnail } from "@workbench/lib/image-thumbnail";
 import { loadImagePreview, previewUrlFor, readImageBlob } from "@workbench/services/image-storage";
 
-type ImageTool = "crop" | "split" | "upscale" | "angle" | "mask";
+type ImageTool = "crop" | "split" | "upscale" | "angle" | "mask" | "outpaint";
 type ImageEdit = { tool: "crop"; crop: ImageCropRect } | { tool: "split"; params: ImageSplitParams } | { tool: "upscale"; params: ImageUpscaleParams };
 type ImageSize = { width: number; height: number };
 type EditorRecord = { id: string; nodeId: string; tool: ImageTool; scope: ScopeBinding; controller: AbortController; sourceUrl?: string; storageKey?: string; dataUrl?: string; image: ImageSize | null; loadingPreview: boolean; release: () => void; previewUrl?: string };
@@ -193,6 +194,6 @@ export function useImageNodeEdits(session: CanvasSession, setDialogNodeId: Dispa
     };
     return <>{editors.map((record) => {
         const props: ImageNodeEditorProps = { nodeId: record.nodeId, scope: record.scope, dataUrl: record.dataUrl, image: record.image, loadingPreview: record.loadingPreview, open: true, onClose: () => close(record), onLoadPreview: () => { void loadPreview(record); } };
-        return record.tool === "crop" ? <CanvasNodeCropDialog key={record.id} {...props} /> : record.tool === "split" ? <CanvasNodeSplitDialog key={record.id} {...props} /> : record.tool === "upscale" ? <CanvasNodeUpscaleDialog key={record.id} {...props} /> : record.tool === "angle" ? <CanvasNodeAngleDialog key={record.id} {...props} /> : <CanvasNodeMaskEditDialog key={record.id} {...props} />;
+        return record.tool === "crop" ? <CanvasNodeCropDialog key={record.id} {...props} /> : record.tool === "split" ? <CanvasNodeSplitDialog key={record.id} {...props} /> : record.tool === "upscale" ? <CanvasNodeUpscaleDialog key={record.id} {...props} /> : record.tool === "angle" ? <CanvasNodeAngleDialog key={record.id} {...props} /> : record.tool === "mask" ? <CanvasNodeMaskEditDialog key={record.id} {...props} /> : <CanvasNodeOutpaintDialog key={record.id} {...props} />;
     })}</>;
 }

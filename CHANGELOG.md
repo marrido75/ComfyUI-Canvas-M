@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v1.0.0-m18 - 2026-11-29
+
++ [修复] 批量生成（如一次 3 张）时只出 1 张、其余卡片永远停在「生成中 / 1/1 步 100%」的假卡死。根因在画布前端 `applyResult`：它先用 `getSnapshot()` 读一次快照、算出整份新 nodes 再写回；批量 3 张是并发回填，最后完成的那张基于旧快照写回，把先完成的 2 张 slot 状态覆盖回 loading。服务端 3 个任务其实全部 `completed` 且都有结果（ evidenced by `data/private/task/*.json`），纯粹是前端并发覆盖。
++ [实现] `applyResult` 改为把计算放进 `session.updateDocument((document) => ...)` 的 updater 内，基于最新 document 逐次更新；每张图只改自己的 slot，互不覆盖。`changed` 标志在 updater 内设置，正确区分「无实际变化」。
++ [验证] `pnpm build:cli` 通过（5853 modules，bundle `index-CweORWVh.js`），在压缩产物中确认新逻辑 `let W,le=!1; return e.updateDocument(J=>{...le=!0,W=$e,{...J,nodes:we}})` 已生成。
++ [说明] 已发生的卡住卡片：刷新画布后服务端恢复机制会把 completed 任务回填显示；本修复保证之后的批量生成不再互相覆盖。网关进度条仍读 `latestProgressId`（本地单用户最后提交的任务），批量时各卡片进度显示同步属正常现象，不代表卡住。
+
 ## v1.0.0-m17 - 2026-11-28
 
 + [修复] 图生图/重新生成时输出比例被强制变成 1:1 的根本问题。根因在 ComfyUI 原生节点 `TextEncodeQwenImage21`：只要带参考图，其 latent 输出永远跟随第一张参考图的尺寸/比例（`resolution=0` 按原图、`resolution>0` 也保持参考图宽高比），而网关此前在图生图时删除了 `EmptyLatentImage`，等于把尺寸决定权完全交给参考图——方图参考图必然输出 1:1，设置面板选的 9:16 被忽略。

@@ -101,16 +101,26 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
     const applyResult = useCallback((nodeId: string, kind: "image" | "video" | "text" | "audio", signal: AbortSignal, update: (nodes: CanvasNodeData[]) => CanvasNodeData[], taskId?: string) => {
         signal.throwIfAborted();
         if (models.tasks && taskId && !task.canApply(taskId, nodeId, signal)) throw new ModelExecutionError("MODEL_TASK_CANCELLED");
-        const document = session.getSnapshot();
-        const target = document.nodes.find((node) => node.id === nodeId);
-        if (!target) return false;
-        const nodes = update(document.nodes);
-        if (nodes.find((node) => node.id === nodeId) === target) return false;
-        session.updateDocument(() => ({ nodes, connections: document.connections }), { source: { kind: "system", id: "generation" }, history: false });
+        // 批量生成时多张图并发回填：必须在 updateDocument 的 updater 内基于最新
+        // document 计算，不能先 getSnapshot() 再整图写回——否则后完成的 slot 会
+        // 用过期的旧快照覆盖先完成的 slot，把它们重新打回 loading（表现为「3 张
+        // 只出 1 张，其余一直转圈」，而服务端任务其实全部 completed）。
+        let appliedNode: CanvasNodeData | undefined;
+        let changed = false;
+        session.updateDocument((document) => {
+            const target = document.nodes.find((node) => node.id === nodeId);
+            if (!target) return document;
+            const nodes = update(document.nodes);
+            const next = nodes.find((node) => node.id === nodeId);
+            if (!next || next === target) return document;
+            changed = true;
+            appliedNode = next;
+            return { ...document, nodes };
+        }, { source: { kind: "system", id: "generation" }, history: false });
+        if (!changed) return false;
         if (models.tasks && taskId) task.applied(taskId, signal);
         emitPluginEvent("result.applied", { projectId: session.projectId, kind, nodeIds: [nodeId], ...(taskId ? { taskId } : {}) });
-        const applied = nodes.find((node) => node.id === nodeId);
-        if (applied) registerCanvasNodeAsset(applied, "生成");
+        if (appliedNode) registerCanvasNodeAsset(appliedNode, "生成");
         return true;
     }, [session, task.canApply, task.applied]);
 
